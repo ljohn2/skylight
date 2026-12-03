@@ -46,7 +46,7 @@ ssh pi@skylight.local        # or ssh pi@<pi-ip>
 Copy the repo to the Pi and run the installer:
 
 ```bash
-git clone https://github.com/cpaczek/skylight.git ~/skylight   # or rsync it over
+git clone https://github.com/ljohn2/skylight.git ~/skylight   # or rsync it over
 cd ~/skylight
 ./pi-setup/install-on-pi.sh
 ```
@@ -57,17 +57,10 @@ then Node + pnpm, builds the app, and enables the `skylight-server` service. Wit
 radio, **verify decode first** with `rtl_test -t` and
 `curl -s localhost:8080/data/aircraft.json | head` before moving on.
 
-The whole thing - clone or update, install, kiosk, reboot - as one short line typed
-on the Pi (it fetches the script served at skylightceiling.com/install):
+The whole thing - clone, install, kiosk, reboot - as one line typed on the Pi:
 
 ```bash
-curl -sL skylightceiling.com/install | bash
-```
-
-Without the website in the loop, the same thing by hand:
-
-```bash
-git clone https://github.com/cpaczek/skylight.git ~/skylight && cd ~/skylight && ./pi-setup/install-on-pi.sh && ./pi-setup/setup-kiosk.sh && sudo reboot
+git clone https://github.com/ljohn2/skylight.git ~/skylight && cd ~/skylight && ./pi-setup/install-on-pi.sh && ./pi-setup/setup-kiosk.sh && sudo reboot
 ```
 
 The installer also renames a stock `raspberrypi` to `skylight` so the phone URL is
@@ -107,7 +100,7 @@ formula - you're projecting up and looking up).
 ## Self-update
 
 The installer enables `skylight-update.timer` on git checkouts: nightly fetch of
-the `release` branch, fast-forward, `pnpm install && pnpm build`, service
+the `main` branch, fast-forward, `pnpm install && pnpm build`, service
 restart; a failed build rolls back. `journalctl -u skylight-update` shows what
 happened. Disable with `sudo systemctl disable --now skylight-update.timer`.
 
@@ -129,4 +122,4 @@ PI_HOST=skylight.local ./scripts/deploy-to-pi.sh
 | `install-on-pi.sh` | the Pi | driver + decoder + Node + app + server service |
 | `skylight-server.service` | the Pi | systemd unit template for the server |
 | `setup-kiosk.sh` | the Pi | Chromium kiosk autostart, screen blanking off, HDMI forced on |
-| `skylight-update.sh` + `.service` + `.timer` | the Pi | nightly self-update from the `release` branch |
+| `skylight-update.sh` + `.service` + `.timer` | the Pi | nightly self-update from the `main` branch |

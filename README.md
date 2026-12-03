@@ -4,10 +4,14 @@
   <em>Project the aircraft passing overhead onto your ceiling, in real time - an X-ray through the roof.</em>
 </p>
 
+> **Fork notice:** This repository (`ljohn2/skylight`) is an independent personal fork of
+> [cpaczek/skylight](https://github.com/cpaczek/skylight) by Cameron Paczek. It is **not affiliated with,
+> endorsed by, or maintained by** the original author. The `skylightceiling.com` website, build guide,
+> one-line `curl` installer, and telemetry endpoint belong to the original upstream project.
+
 <p align="center">
-  <a href="https://skylightceiling.com/build"><b>🛠️ Non-technical build guide → skylightceiling.com/build</b></a>
-  <br><sub>What to buy (with or without a radio), one command to install, tune it from your phone.
-  Setting it up with an AI assistant? Point it at <a href="https://skylightceiling.com/llms.txt">skylightceiling.com/llms.txt</a>.</sub>
+  <a href="https://skylightceiling.com/build"><b>🛠️ Original author's non-technical build guide → skylightceiling.com/build</b></a>
+  <br><sub>Hardware overview and setup context from the upstream project (note: its <code>curl</code> installer pulls upstream, not this fork — use the <code>git clone</code> command below for this fork).</sub>
 </p>
 
 <p align="center">
@@ -148,21 +152,18 @@ DATA_SOURCE=radio pnpm dev
 
 ## Raspberry Pi appliance
 
-Full walkthrough in [`pi-setup/README.md`](pi-setup/README.md) (and a no-jargon
-version at [skylightceiling.com/build](https://skylightceiling.com/build)): flash the
-SD card (or use a kit's pre-loaded one), then in the Pi's Terminal type one line. It
-downloads Skylight, installs the driver + decoder (when a radio is plugged in), the
-app, the service and the boot-to-kiosk display, names the Pi `skylight`, and reboots:
+Full walkthrough in [`pi-setup/README.md`](pi-setup/README.md) (and the original upstream
+hardware guide at [skylightceiling.com/build](https://skylightceiling.com/build)): flash
+the SD card (or use a kit's pre-loaded one), then in the Pi's Terminal run the command
+below. It clones this fork, installs the driver + decoder (when a radio is plugged in),
+the app, the service and the boot-to-kiosk display, names the Pi `skylight`, and reboots:
 
 ```bash
-curl -sL skylightceiling.com/install | bash
+git clone https://github.com/ljohn2/skylight.git ~/skylight && cd ~/skylight && ./pi-setup/install-on-pi.sh && ./pi-setup/setup-kiosk.sh && sudo reboot
 ```
 
-The same thing without the website in the loop:
-
-```bash
-git clone https://github.com/cpaczek/skylight.git ~/skylight && cd ~/skylight && ./pi-setup/install-on-pi.sh && ./pi-setup/setup-kiosk.sh && sudo reboot
-```
+> **Note:** Do not use `curl -sL skylightceiling.com/install | bash` if you want this fork —
+> that script is hosted by the original author and installs upstream `cpaczek/skylight`.
 
 Once it's running, push updates from your dev machine with:
 
@@ -402,17 +403,13 @@ RTL-SDR ──USB──> dump1090-fa ──> aircraft.json (:8080)
 
 ## Updates
 
-A Pi installed with the one-line installer follows the **`release`** branch and
-updates itself nightly (`skylight-update.timer`, between 04:00 and 07:00 local,
-fast-forward only; a failed build rolls back). Work lands on `main`; promote it
-once it has run on your own Pi:
-
-```bash
-git push origin main:release
-```
+A Pi installed from this fork follows the **`main`** branch and updates itself nightly
+(`skylight-update.timer`, between 04:00 and 07:00 local, fast-forward only; a failed
+build rolls back).
 
 Turn the updater off on a Pi with `sudo systemctl disable --now skylight-update.timer`
-(or install with `AUTO_UPDATE=0`). Manual update: run the install line again.
+(or install with `AUTO_UPDATE=0`). Manual update: run `./pi-setup/skylight-update.sh`
+(or pull and re-run `./pi-setup/install-on-pi.sh`).
 
 ## Privacy and the usage ping
 
@@ -428,13 +425,17 @@ ping's reply can carry a replacement aggregator URL, adopted only while you are
 still on the shipped default - the remote fix for a free feed closing down. The
 Worker lives in [`telemetry/`](telemetry/).
 
-## Support
+## Support & Attribution
 
-Skylight is free and open source and always will be. If it ends up on your ceiling and
-you'd like to say thanks, tips are welcome and never expected:
-[Venmo @Cameron-Paczek](https://venmo.com/u/Cameron-Paczek) · Bitcoin
-`3LK4CntB3CppQkr7o3ZMUNRwwiW9DJzJuC`. Problems and questions go to the
-[Issues tab](https://github.com/cpaczek/skylight/issues).
+Skylight was originally created by Cameron Paczek at
+[cpaczek/skylight](https://github.com/cpaczek/skylight) (MIT-licensed). This fork is
+maintained independently by `ljohn2` and is **not affiliated with or endorsed by the
+original author**.
+
+- For issues specific to this fork, use this repo's
+  [Issues tab](https://github.com/ljohn2/skylight/issues).
+- If you'd like to thank the original author of Skylight, Cameron Paczek's upstream tip
+  links are listed on [cpaczek/skylight](https://github.com/cpaczek/skylight#support).
 
 ## License
 

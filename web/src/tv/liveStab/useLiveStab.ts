@@ -93,6 +93,8 @@ export function useLiveStab(
     console.info(`[liveStab] on (${s.renderer})`);
     return () => {
       s.destroy();
+      const w = window as unknown as { __liveStab?: unknown };
+      if (w.__liveStab === s) delete w.__liveStab;
       stabRef.current = null;
       setRunning(false);
       lagMsRef.current = 0;
@@ -112,6 +114,8 @@ export function useLiveStab(
   return { running, lagMsRef, infoRef, setLevel };
 }
 
+const MAX_DELAY_BUF = 300;
+
 /**
  * Replay `value` delayMsRef.current late (overlays in step with the delayed
  * video). Pass-through when disabled.
@@ -119,22 +123,33 @@ export function useLiveStab(
 export function useDelayed<T>(value: T, delayMsRef: MutableRefObject<number>, enabled: boolean): T {
   const buf = useRef<{ at: number; v: T }[]>([]);
   const [shown, setShown] = useState<T>(value);
-  const last = buf.current[buf.current.length - 1];
-  // only real values are replayed (a null from before the first state must
-  // never be "replayed" — it would unmount the page into its boot screen)
-  if (value != null && (!last || last.v !== value)) buf.current.push({ at: performance.now(), v: value });
+
   useEffect(() => {
     if (!enabled) {
-      buf.current = buf.current.slice(-1);
+      buf.current.length = 0;
+      return;
+    }
+    if (value == null) return;
+    const b = buf.current;
+    const last = b[b.length - 1];
+    if (!last || last.v !== value) {
+      b.push({ at: performance.now(), v: value });
+      if (b.length > MAX_DELAY_BUF) b.splice(0, b.length - MAX_DELAY_BUF);
+    }
+  }, [value, enabled]);
+
+  useEffect(() => {
+    if (!enabled) {
+      buf.current.length = 0;
       return;
     }
     const id = setInterval(() => {
       const b = buf.current;
+      if (!b.length) return;
       const target = performance.now() - delayMsRef.current;
       let k = -1;
       for (let i = b.length - 1; i >= 0; i--) if (b[i].at <= target) { k = i; break; }
       if (k < 0) k = 0; // nothing old enough yet: hold the oldest
-      if (!b.length) return;
       if (k > 0) b.splice(0, k); // keep the shown entry at the head
       setShown((cur) => (cur === b[0].v ? cur : b[0].v));
     }, 33);

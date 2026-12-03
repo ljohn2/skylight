@@ -80,13 +80,14 @@ export function zoomStopsHfov(z: TrackerConfig["zoom"]): number[] {
   const lut = z.fovLut;
   const wide = Math.max(...lut.map((p) => p.hfovDeg));
   const tele = Math.min(...lut.map((p) => p.hfovDeg));
+  if (!(wide > 0) || !(tele > 0)) return [Math.max(1, wide || 1)];
   let stops: number[];
   if (z.stopUnits?.length) {
-    stops = z.stopUnits.map((u) => hfovFromZoomUnits(u, lut));
+    stops = z.stopUnits.map((u) => hfovFromZoomUnits(u, lut)).filter((h) => h > 0);
   } else {
     const r = Math.max(1.05, z.stopRatio || 1.3);
     stops = [];
-    for (let h = tele; h < wide; h *= r) stops.push(h);
+    for (let h = tele; h < wide && stops.length < 256; h *= r) stops.push(h);
   }
   stops.push(wide);
   return [...new Set(stops.map((h) => Math.round(h * 1000) / 1000))].sort((a, b) => a - b);

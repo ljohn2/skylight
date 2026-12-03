@@ -78,36 +78,38 @@ def monotonic_frames(frames):
 
 def analyse(path: str, threads: int = 2, sample_every: int = 6) -> Analysis:
     c, s = _open(path, threads)
-    tb = s.time_base
-    start = float(s.start_time * tb) if s.start_time is not None else 0.0
-    fps = float(s.guessed_rate or s.average_rate or 30)
-    tr = PlaneTracker()
-    pts, px, py, pw, ph, edge = [], [], [], [], [], []
-    samples = []
-    width = height = 0
-    for i, fr in enumerate(monotonic_frames(c.decode(s))):
-        if fr.pts is None:
-            continue
-        width, height = fr.width, fr.height
-        y = _y_plane(fr)
-        g = grey_small(y)
-        r = tr(g)
-        pts.append(fr.pts)
-        e = tr.edge_structure()
-        edge.append(e)
-        if r is None:
-            px.append(np.nan); py.append(np.nan); pw.append(np.nan); ph.append(np.nan)
-        else:
-            px.append(r[0]); py.append(r[1]); pw.append(r[2]); ph.append(r[3])
-        if len(pts) % sample_every == 0 and e < 0.002:
-            lo = cv2.resize(y, LOWRES, interpolation=cv2.INTER_AREA).astype(np.float32)
-            if r is not None:  # mask the plane (bbox x3) so it can't print into the vignette
-                cx, cy = r[0] * LOWRES[0], r[1] * LOWRES[1]
-                hw = max(3.0, 1.5 * r[2] * LOWRES[0] + 2)
-                hh = max(3.0, 1.5 * r[3] * LOWRES[1] + 2)
-                lo[int(max(0, cy - hh)):int(cy + hh + 1), int(max(0, cx - hw)):int(cx + hw + 1)] = np.nan
-            samples.append((len(pts) - 1, lo))
-    c.close()
+    try:
+        tb = s.time_base
+        start = float(s.start_time * tb) if s.start_time is not None else 0.0
+        fps = float(s.guessed_rate or s.average_rate or 30)
+        tr = PlaneTracker()
+        pts, px, py, pw, ph, edge = [], [], [], [], [], []
+        samples = []
+        width = height = 0
+        for i, fr in enumerate(monotonic_frames(c.decode(s))):
+            if fr.pts is None:
+                continue
+            width, height = fr.width, fr.height
+            y = _y_plane(fr)
+            g = grey_small(y)
+            r = tr(g)
+            pts.append(fr.pts)
+            e = tr.edge_structure()
+            edge.append(e)
+            if r is None:
+                px.append(np.nan); py.append(np.nan); pw.append(np.nan); ph.append(np.nan)
+            else:
+                px.append(r[0]); py.append(r[1]); pw.append(r[2]); ph.append(r[3])
+            if len(pts) % sample_every == 0 and e < 0.002:
+                lo = cv2.resize(y, LOWRES, interpolation=cv2.INTER_AREA).astype(np.float32)
+                if r is not None:  # mask the plane (bbox x3) so it can't print into the vignette
+                    cx, cy = r[0] * LOWRES[0], r[1] * LOWRES[1]
+                    hw = max(3.0, 1.5 * r[2] * LOWRES[0] + 2)
+                    hh = max(3.0, 1.5 * r[3] * LOWRES[1] + 2)
+                    lo[int(max(0, cy - hh)):int(cy + hh + 1), int(max(0, cx - hw)):int(cx + hw + 1)] = np.nan
+                samples.append((len(pts) - 1, lo))
+    finally:
+        c.close()
     pts_a = np.asarray(pts, dtype=np.int64)
     order = np.argsort(pts_a, kind="stable")
     if not np.all(order == np.arange(len(order))):
@@ -311,96 +313,100 @@ def render(src: str, dst: str, shifts: dict[int, tuple[float, float]], vig_coeff
     not change when stabilization fades in. Frames without a shift keep their chroma untouched."""
     cl = clean or Clean()
     ic, ist = _open(src, dec_threads)
-    oc = av.open(dst, mode="w", format="mp4", options={"movflags": "+faststart"})
-    rate = ist.guessed_rate or ist.average_rate or Fraction(30)
-    ost = oc.add_stream("libx264", rate=rate)
-    ost.width = ist.codec_context.width
-    ost.height = ist.codec_context.height
-    ost.pix_fmt = "yuv420p"
-    ost.time_base = ist.time_base
-    ost.codec_context.time_base = ist.time_base
-    ost.codec_context.thread_count = threads
-    ost.options = {"crf": str(crf), "preset": preset, "profile": "high"}
-    if tune:
-        ost.options["tune"] = tune
-    # The camera's codes are FULL range (the Pi tags clips as such since
-    # 2026-10-12; older clips are untagged but full range too): carry the
-    # codes through untouched and tag the output to match.
-    ost.options["x264-params"] = "fullrange=on:colorprim=bt709:transfer=bt709:colormatrix=bt709" + (
-        ":" + x264_extra if x264_extra else "")
-    ost.codec_context.color_range = 2  # AVCOL_RANGE_JPEG (full)
-    W, H = ost.width, ost.height
-    Vy = vignette_map(vig_coeffs, W, H)
-    Vc = cv2.resize(Vy, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
-    wy, wc = PlaneWarper(Vy, 16.0), PlaneWarper(Vc, 128.0)
-    db = None
-    gains = None
-    if cl.enabled:
-        from .deband import Debander
-        db = Debander(W, H, sigma=cl.sigma, range_lo=cl.range_lo, range_hi=cl.range_hi, amp=cl.amp, cell=cl.cell)
-        gains = _LumaGains(W, H, cl.vig_keep, cl.flatfield)
-    yf = np.empty((H, W), np.float32)
-    n = shifted = flat_fielded = 0
-    flat_sum = 0.0
-    for fr in monotonic_frames(ic.decode(ist)):
-        if fr.pts is None:
-            continue
-        dx, dy = shifts.get(fr.pts, (0.0, 0.0))
-        pdx, pdy = dx * W, dy * H
-        move = abs(pdx) >= 0.05 or abs(pdy) >= 0.05
-        if fr.format.name not in ("yuv420p", "yuvj420p"):
-            fr = fr.reformat(format="yuv420p")
-        # Same raw codes either way (yuvj420p = full-range 4:2:0: reformatting it would
-        # rescale to TV range and flicker vs processed frames).
-        a = fr.to_ndarray()
-        if db is None and not move:
-            out = a
-        else:
-            out = a if not move else np.empty_like(a)
-            Y = a[:H]
-            if db is None:
-                out[:H] = wy(Y, pdx, pdy)
+    oc = None
+    try:
+        oc = av.open(dst, mode="w", format="mp4", options={"movflags": "+faststart"})
+        rate = ist.guessed_rate or ist.average_rate or Fraction(30)
+        ost = oc.add_stream("libx264", rate=rate)
+        ost.width = ist.codec_context.width
+        ost.height = ist.codec_context.height
+        ost.pix_fmt = "yuv420p"
+        ost.time_base = ist.time_base
+        ost.codec_context.time_base = ist.time_base
+        ost.codec_context.thread_count = threads
+        ost.options = {"crf": str(crf), "preset": preset, "profile": "high"}
+        if tune:
+            ost.options["tune"] = tune
+        # The camera's codes are FULL range (the Pi tags clips as such since
+        # 2026-10-12; older clips are untagged but full range too): carry the
+        # codes through untouched and tag the output to match.
+        ost.options["x264-params"] = "fullrange=on:colorprim=bt709:transfer=bt709:colormatrix=bt709" + (
+            ":" + x264_extra if x264_extra else "")
+        ost.codec_context.color_range = 2  # AVCOL_RANGE_JPEG (full)
+        W, H = ost.width, ost.height
+        Vy = vignette_map(vig_coeffs, W, H)
+        Vc = cv2.resize(Vy, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
+        wy, wc = PlaneWarper(Vy, 16.0), PlaneWarper(Vc, 128.0)
+        db = None
+        gains = None
+        if cl.enabled:
+            from .deband import Debander
+            db = Debander(W, H, sigma=cl.sigma, range_lo=cl.range_lo, range_hi=cl.range_hi, amp=cl.amp, cell=cl.cell)
+            gains = _LumaGains(W, H, cl.vig_keep, cl.flatfield)
+        yf = np.empty((H, W), np.float32)
+        n = shifted = flat_fielded = 0
+        flat_sum = 0.0
+        for fr in monotonic_frames(ic.decode(ist)):
+            if fr.pts is None:
+                continue
+            dx, dy = shifts.get(fr.pts, (0.0, 0.0))
+            pdx, pdy = dx * W, dy * H
+            move = abs(pdx) >= 0.05 or abs(pdy) >= 0.05
+            if fr.format.name not in ("yuv420p", "yuvj420p"):
+                fr = fr.reformat(format="yuv420p")
+            # Same raw codes either way (yuvj420p = full-range 4:2:0: reformatting it would
+            # rescale to TV range and flicker vs processed frames).
+            a = fr.to_ndarray()
+            if db is None and not move:
+                out = a
             else:
-                yf[...] = Y
-                db.deband(yf)
-                flat_sum += db.last_flat
-                g = gains(zooms.get(fr.pts) if zooms else None)
-                if g is not None:
-                    flat_fielded += 1
-                if move:
-                    if g is not None:
-                        pre, post, _ = g
-                        cv2.multiply(yf, pre, dst=yf)
-                        r = wy.shift_fill(yf, pdx, pdy)
-                        if post is not None:
-                            cv2.multiply(r, post, dst=r)
-                    else:  # zoom unknown: the clip's fitted vignette, fully re-applied (s1)
-                        cv2.subtract(yf, 16.0, dst=yf)
-                        cv2.multiply(yf, wy.inv, dst=yf)
-                        r = wy.shift_fill(yf, pdx, pdy)
-                        cv2.multiply(r, wy.V, dst=r)
-                        cv2.add(r, 16.0, dst=r)
-                    out[:H] = db.dither_round(r)
+                out = a if not move else np.empty_like(a)
+                Y = a[:H]
+                if db is None:
+                    out[:H] = wy(Y, pdx, pdy)
                 else:
+                    yf[...] = Y
+                    db.deband(yf)
+                    flat_sum += db.last_flat
+                    g = gains(zooms.get(fr.pts) if zooms else None)
                     if g is not None:
-                        cv2.multiply(yf, g[2], dst=yf)
-                    out[:H] = db.dither_round(yf)
-            if move:
-                U = a[H:H + H // 4].reshape(H // 2, W // 2)
-                Vp = a[H + H // 4:].reshape(H // 2, W // 2)
-                out[H:H + H // 4] = wc(U, pdx / 2, pdy / 2).reshape(-1, W)
-                out[H + H // 4:] = wc(Vp, pdx / 2, pdy / 2).reshape(-1, W)
-                shifted += 1
-        nf = av.VideoFrame.from_ndarray(out, format="yuv420p")
-        nf.pts = fr.pts
-        nf.time_base = ist.time_base
-        for pkt in ost.encode(nf):
+                        flat_fielded += 1
+                    if move:
+                        if g is not None:
+                            pre, post, _ = g
+                            cv2.multiply(yf, pre, dst=yf)
+                            r = wy.shift_fill(yf, pdx, pdy)
+                            if post is not None:
+                                cv2.multiply(r, post, dst=r)
+                        else:  # zoom unknown: the clip's fitted vignette, fully re-applied (s1)
+                            cv2.subtract(yf, 16.0, dst=yf)
+                            cv2.multiply(yf, wy.inv, dst=yf)
+                            r = wy.shift_fill(yf, pdx, pdy)
+                            cv2.multiply(r, wy.V, dst=r)
+                            cv2.add(r, 16.0, dst=r)
+                        out[:H] = db.dither_round(r)
+                    else:
+                        if g is not None:
+                            cv2.multiply(yf, g[2], dst=yf)
+                        out[:H] = db.dither_round(yf)
+                if move:
+                    U = a[H:H + H // 4].reshape(H // 2, W // 2)
+                    Vp = a[H + H // 4:].reshape(H // 2, W // 2)
+                    out[H:H + H // 4] = wc(U, pdx / 2, pdy / 2).reshape(-1, W)
+                    out[H + H // 4:] = wc(Vp, pdx / 2, pdy / 2).reshape(-1, W)
+                    shifted += 1
+            nf = av.VideoFrame.from_ndarray(out, format="yuv420p")
+            nf.pts = fr.pts
+            nf.time_base = ist.time_base
+            for pkt in ost.encode(nf):
+                oc.mux(pkt)
+            n += 1
+        for pkt in ost.encode():
             oc.mux(pkt)
-        n += 1
-    for pkt in ost.encode():
-        oc.mux(pkt)
-    oc.close()
-    ic.close()
+    finally:
+        if oc is not None:
+            oc.close()
+        ic.close()
     return {"frames": n, "shifted": shifted, "flatFielded": flat_fielded,
             "debandedShare": round(flat_sum / n, 3) if n and db is not None else None}
 
@@ -408,14 +414,16 @@ def render(src: str, dst: str, shifts: dict[int, tuple[float, float]], vig_coeff
 def track(path: str, threads: int = 2) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Re-run the plane tracker on a clip -> (pts, x, y). Used to measure the output honestly."""
     c, s = _open(path, threads)
-    tr = PlaneTracker()
-    pts, xs, ys = [], [], []
-    for fr in monotonic_frames(c.decode(s)):
-        if fr.pts is None:
-            continue
-        r = tr(grey_small(_y_plane(fr)))
-        pts.append(fr.pts)
-        xs.append(np.nan if r is None else r[0])
-        ys.append(np.nan if r is None else r[1])
-    c.close()
+    try:
+        tr = PlaneTracker()
+        pts, xs, ys = [], [], []
+        for fr in monotonic_frames(c.decode(s)):
+            if fr.pts is None:
+                continue
+            r = tr(grey_small(_y_plane(fr)))
+            pts.append(fr.pts)
+            xs.append(np.nan if r is None else r[0])
+            ys.append(np.nan if r is None else r[1])
+    finally:
+        c.close()
     return np.asarray(pts, np.int64), np.asarray(xs, float), np.asarray(ys, float)

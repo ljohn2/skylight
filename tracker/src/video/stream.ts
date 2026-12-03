@@ -8,12 +8,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Response } from "express";
 
 const BOUNDARY = "skylightframe";
+const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const MAX_CLIENT_QUEUE_BYTES = 4 * 1024 * 1024;
 
 export class VideoStream {
   private proc: ChildProcess | null = null;
   private buffer = Buffer.alloc(0);
   private last: Buffer | null = null;
   private lastFrameAt = 0;
+  private spawnedAt = 0;
   private clients = new Set<Response>();
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -43,6 +46,15 @@ export class VideoStream {
     }
   }
 
+  private scheduleRestart(ms: number): void {
+    if (this.stopped) return;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      this.spawnProc();
+    }, ms);
+  }
+
   start(): void {
     this.stopped = false;
     this.spawnProc();
@@ -55,12 +67,14 @@ export class VideoStream {
           for (const res of this.clients) this.pushFrame(res, this.last);
         }
         if (!this.proc) return;
-        if (this.lastFrameAt && Date.now() - this.lastFrameAt > VideoStream.STALL_MS) {
+        const ref = this.lastFrameAt || this.spawnedAt;
+        if (ref && Date.now() - ref > VideoStream.STALL_MS) {
           console.error("[video] stream stalled — restarting ffmpeg");
           this.lastError = "stream stalled; reconnecting";
           this.lastFrameAt = 0;
-          this.kill(); // exit handler respawns
-          this.restartTimer = setTimeout(() => this.spawnProc(), 1000);
+          this.spawnedAt = 0;
+          this.kill();
+          this.scheduleRestart(1000);
         }
       }, 2000);
     }
@@ -68,10 +82,17 @@ export class VideoStream {
 
   stop(): void {
     this.stopped = true;
-    if (this.restartTimer) clearTimeout(this.restartTimer);
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     this.kill();
+    for (const res of this.clients) {
+      try { res.end(); } catch { /* ignore */ }
+    }
+    this.clients.clear();
   }
 
   status(): { running: boolean; error?: string; gen: number } {
@@ -104,7 +125,9 @@ export class VideoStream {
     });
     this.clients.add(res);
     if (this.last) this.pushFrame(res, this.last);
-    res.on("close", () => this.clients.delete(res));
+    const drop = () => this.clients.delete(res);
+    res.on("close", drop);
+    res.on("error", drop);
   }
 
   private spawnProc(): void {
@@ -122,13 +145,24 @@ export class VideoStream {
     ];
     const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     this.proc = proc;
+    this.spawnedAt = Date.now();
+    this.lastFrameAt = 0;
     this.lastError = undefined;
     console.log(`[video] ffmpeg <- ${this.url}`);
 
-    proc.stdout!.on("data", (chunk: Buffer) => this.onData(chunk));
+    proc.stdout!.on("data", (chunk: Buffer) => {
+      if (this.proc === proc) this.onData(chunk);
+    });
     let stderrTail = "";
     proc.stderr!.on("data", (c: Buffer) => {
       stderrTail = (stderrTail + c.toString()).slice(-400);
+    });
+    proc.on("error", (err) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.lastError = `ffmpeg spawn failed: ${err.message}`;
+      console.error(`[video] ${this.lastError}`);
+      this.scheduleRestart(5000);
     });
     proc.on("exit", (code) => {
       // A killed/superseded process must not clobber its replacement or
@@ -138,7 +172,7 @@ export class VideoStream {
       if (this.stopped) return;
       this.lastError = `ffmpeg exited (${code}): ${stderrTail.trim().split("\n").pop() ?? ""}`;
       console.error(`[video] ${this.lastError}`);
-      this.restartTimer = setTimeout(() => this.spawnProc(), 3000);
+      this.scheduleRestart(3000);
     });
   }
 
@@ -151,6 +185,10 @@ export class VideoStream {
   /** Split the byte stream into JPEG frames (FFD8 ... FFD9). */
   private onData(chunk: Buffer): void {
     this.buffer = Buffer.concat([this.buffer, chunk]);
+    if (this.buffer.length > MAX_BUFFER_BYTES) {
+      this.buffer = Buffer.alloc(0);
+      return;
+    }
     for (;;) {
       const start = this.buffer.indexOf(Buffer.from([0xff, 0xd8]));
       if (start < 0) {
@@ -171,10 +209,19 @@ export class VideoStream {
   }
 
   private pushFrame(res: Response, frame: Buffer): void {
-    res.write(
-      `--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`,
-    );
-    res.write(frame);
-    res.write("\r\n");
+    if (res.destroyed || res.writableEnded) {
+      this.clients.delete(res);
+      return;
+    }
+    if (res.writableLength > MAX_CLIENT_QUEUE_BYTES) return; // drop frame for slow client
+    try {
+      res.write(
+        `--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`,
+      );
+      res.write(frame);
+      res.write("\r\n");
+    } catch {
+      this.clients.delete(res);
+    }
   }
 }

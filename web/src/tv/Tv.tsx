@@ -48,15 +48,18 @@ function useCountdown(next: NextPlaneState | null | undefined, stateNow: number 
   const anchor = useRef<{ hex: string; at: number } | null>(null);
   const seen = useRef<number | null>(null);
   const offset = useRef(0);
+  const active = Boolean(next && stateNow != null);
   useEffect(() => {
+    if (!active) return;
     const id = setInterval(() => setTick((t) => t + 1), 250);
     return () => clearInterval(id);
-  }, []);
+  }, [active]);
   if (!next || stateNow == null) {
     anchor.current = null;
+    seen.current = null;
     return null;
   }
-  if (seen.current !== stateNow) {
+  if (seen.current !== stateNow || !anchor.current) {
     // A fresh estimate: map the tracker's clock onto ours.
     seen.current = stateNow;
     offset.current = Date.now() - stateNow;
@@ -65,7 +68,7 @@ function useCountdown(next: NextPlaneState | null | undefined, stateNow: number 
     if (!a || a.hex !== next.hex || Math.abs(at - a.at) > 2000) anchor.current = { hex: next.hex, at };
     else a.at += (at - a.at) * 0.1;
   }
-  return Math.max(0, (anchor.current!.at - Date.now()) / 1000);
+  return anchor.current ? Math.max(0, (anchor.current.at - Date.now()) / 1000) : null;
 }
 
 function fmtEta(sec: number): string {
@@ -77,8 +80,10 @@ function compass(az: number): string {
   return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((az % 360) + 360) % 360 / 45) % 8];
 }
 
-/** "Next up" strip under the radar. */
-function NextUp({ next, eta }: { next: NextPlaneState | null | undefined; eta: number | null }) {
+/** "Next up" strip under the radar — owns its own 4 Hz countdown tick so
+ *  the whole TV page does not re-render 4×/sec. */
+function NextUp({ next, stateNow }: { next: NextPlaneState | null | undefined; stateNow: number | undefined }) {
+  const eta = useCountdown(next, stateNow);
   if (!next || eta == null) return <div className="tv-next tv-next-none">NEXT UP · nothing inbound in the next 5 min</div>;
   return (
     <div className="tv-next">
@@ -88,6 +93,38 @@ function NextUp({ next, eta }: { next: NextPlaneState | null | undefined; eta: n
       <span className="tv-next-eta">{eta < 1 ? "now" : `in ${fmtEta(eta)}`}</span>
       <span className="tv-next-dir">from {compass(next.azDeg)}</span>
     </div>
+  );
+}
+
+/** Idle flight-card countdown — owns its own 4 Hz countdown tick. */
+function IdleCardBody({
+  next,
+  stateNow,
+  aircraftCount,
+}: {
+  next: NextPlaneState | null | undefined;
+  stateNow: number | undefined;
+  aircraftCount: number;
+}) {
+  const eta = useCountdown(next, stateNow);
+  if (next && eta != null) {
+    return (
+      <>
+        <div className="tv-countdown">{eta < 1 ? "NOW" : fmtEta(eta)}</div>
+        <div className="tv-idle-sub">
+          next plane: {next.flight ?? next.hex}
+          {next.typeCode ? ` · ${next.typeCode}` : ""} · from the {compass(next.azDeg)}
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="tv-flight idle-mark">SKYLIGHT</div>
+      <div className="tv-idle-sub">
+        watching the sky · {aircraftCount} aircraft on the radio
+      </div>
+    </>
   );
 }
 
@@ -199,8 +236,6 @@ export function Tv() {
     if (el.getAttribute("d") !== path) el.setAttribute("d", path);
   };
   const [clock, setClock] = useState("");
-  // The countdown is about the future anyway — it runs on the LIVE state.
-  const nextEta = useCountdown(liveState?.nextPlane, liveState?.now);
   const [fps, setFps] = useState<number | null>(null);
 
   // Measured playback rate via requestVideoFrameCallback (where supported).
@@ -210,20 +245,25 @@ export function Tv() {
   useEffect(() => {
     type RvfcVideo = HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
     };
     let frames = 0;
     let stop = false;
     let attached: RvfcVideo | null = null;
+    let rvfcId = 0;
     const onFrame = () => {
       frames++;
-      if (!stop && attached) attached.requestVideoFrameCallback!(onFrame);
+      if (!stop && attached?.requestVideoFrameCallback) {
+        rvfcId = attached.requestVideoFrameCallback(onFrame);
+      }
     };
     const t = setInterval(() => {
       const el = mse.videoRef.current as RvfcVideo | null;
       if (el !== attached && el?.requestVideoFrameCallback) {
+        if (attached && rvfcId) attached.cancelVideoFrameCallback?.(rvfcId);
         attached = el;
         frames = 0;
-        el.requestVideoFrameCallback(onFrame);
+        rvfcId = el.requestVideoFrameCallback(onFrame);
         return; // first full second starts now
       }
       setFps(attached ? frames : null);
@@ -232,6 +272,7 @@ export function Tv() {
     return () => {
       stop = true;
       clearInterval(t);
+      if (attached && rvfcId) attached.cancelVideoFrameCallback?.(rvfcId);
     };
   }, [mse.videoRef, mse.ok]);
 
@@ -365,7 +406,7 @@ export function Tv() {
       <aside className="tv-radar">
         <div className="tv-radar-title">RADAR · {state.candidates.length} IN RANGE</div>
         <SkyPolar state={state} config={config} onPick={() => {}} />
-        <NextUp next={liveState?.nextPlane} eta={nextEta} />
+        <NextUp next={liveState?.nextPlane} stateNow={liveState?.now} />
       </aside>
 
       {/* SFO surface traffic — who's taxiing / next up */}
@@ -417,22 +458,11 @@ export function Tv() {
         ) : (
           <>
             <div className="tv-card-tag scanning">SCANNING</div>
-            {liveState?.nextPlane && nextEta != null ? (
-              <>
-                <div className="tv-countdown">{nextEta < 1 ? "NOW" : fmtEta(nextEta)}</div>
-                <div className="tv-idle-sub">
-                  next plane: {liveState.nextPlane.flight ?? liveState.nextPlane.hex}
-                  {liveState.nextPlane.typeCode ? ` · ${liveState.nextPlane.typeCode}` : ""} · from the {compass(liveState.nextPlane.azDeg)}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="tv-flight idle-mark">SKYLIGHT</div>
-                <div className="tv-idle-sub">
-                  watching the sky · {state.upstream.aircraftCount} aircraft on the radio
-                </div>
-              </>
-            )}
+            <IdleCardBody
+              next={liveState?.nextPlane}
+              stateNow={liveState?.now}
+              aircraftCount={state.upstream.aircraftCount}
+            />
           </>
         )}
       </section>

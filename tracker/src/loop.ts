@@ -347,6 +347,9 @@ export class ControlLoop {
   private focus!: FocusController;
   private lmRunning = false;
   private lmAbort = false;
+  /** Incremented on every target switch/clear so async visionTick awaits
+   *  cannot smear a previous target's tracks/bias/autoCal onto a new one. */
+  private targetGen = 0;
   private lmNextAt = Date.now() + LM_FIRST_DELAY_MS;
   /** Frames already shot by an interrupted check — a busy sky rarely
    *  leaves 40 idle seconds, so the next idle gap carries on from here. */
@@ -511,6 +514,7 @@ export class ControlLoop {
   }
 
   stop(): void {
+    this.lmAbort = true;
     if (this.timer) clearInterval(this.timer);
     if (this.visionTimer) clearInterval(this.visionTimer);
     this.timer = null;
@@ -547,11 +551,13 @@ export class ControlLoop {
     // (e.g. raising tiltMinDeg as a privacy floor) silently never reached
     // the live driver. Key is null until the first config lands, which also
     // covers the boot case where the initial driver was built from defaults.
+    // ViscaCamera reads `limits` via a live getter, so updating limits (e.g.
+    // tilt-follow on mount drift) must not tear down the live UDP socket.
     const optsKey = JSON.stringify({
       ip: t.cameraIp,
       port: t.viscaPort,
       units: t.units,
-      limits: t.limits,
+      limits: t.driver === "visca" ? undefined : t.limits,
     });
     if (d.kind !== t.driver || this.driverOptsKey !== optsKey) {
       this.swapDriver(t.driver);
@@ -600,22 +606,41 @@ export class ControlLoop {
   gotoAzEl(azDeg: number, elDeg: number): void {
     if (this.mode === "auto") this.setMode("manual");
     const cfg = this.cfg();
-    const pt = mountFromWorld(azDeg, elDeg, cfg.mount);
+    const now = Date.now();
     const zoom = this.driver().getPose()?.zoomUnits ?? cfg.units.zoomWideUnits;
+    let targetAz = azDeg;
+    let targetEl = elDeg;
+    const sun = this.sunAt(cfg.site, now);
+    if (sun) {
+      const hfov = hfovFromZoomUnits(zoom, cfg.zoom.fovLut);
+      const keepOut = sunKeepOutDeg(hfov, cfg.target.sunMarginDeg ?? SUN_MARGIN_DEG);
+      const safe = pushAimFromSun({ azDeg: targetAz, elDeg: targetEl }, sun, keepOut);
+      targetAz = safe.azDeg;
+      targetEl = safe.elDeg;
+    }
+    const pt = mountFromWorld(targetAz, targetEl, cfg.mount);
     const pose = { ...pt, zoomUnits: zoom };
     this.lastCommanded = pose;
     this.driver().gotoAbsolute(pose);
-    this.recorder.write("gotoAzEl", { azDeg, elDeg, pose });
+    this.recorder.write("gotoAzEl", { azDeg: targetAz, elDeg: targetEl, pose });
   }
 
   /** Raw mechanical move (units-per-degree measurement). */
   gotoPanTilt(panDeg: number, tiltDeg: number, zoomUnits?: number): void {
     if (this.mode === "auto") this.setMode("manual");
-    const pose = {
-      panDeg,
-      tiltDeg,
-      zoomUnits: zoomUnits ?? this.driver().getPose()?.zoomUnits ?? 0,
-    };
+    const cfg = this.cfg();
+    const zoom = zoomUnits ?? this.driver().getPose()?.zoomUnits ?? 0;
+    let pose = { panDeg, tiltDeg, zoomUnits: zoom };
+    const sun = this.sunAt(cfg.site, Date.now());
+    if (sun) {
+      const hfov = hfovFromZoomUnits(zoom, cfg.zoom.fovLut);
+      const keepOut = sunKeepOutDeg(hfov, cfg.target.sunMarginDeg ?? SUN_MARGIN_DEG);
+      const world = worldFromMount(pose, cfg.mount);
+      if (sunSepDeg(world, sun) < keepOut) {
+        const safe = pushAimFromSun(world, sun, keepOut);
+        pose = { ...mountFromWorld(safe.azDeg, safe.elDeg, cfg.mount), zoomUnits: zoom };
+      }
+    }
     this.lastCommanded = pose;
     this.driver().gotoAbsolute(pose);
     this.recorder.write("gotoPanTilt", { pose });
@@ -1005,9 +1030,13 @@ export class ControlLoop {
   }
 
   private resetSetpoint(): void {
+    this.targetGen++;
     this.azTracker.reset();
     this.elTracker.reset();
     this.lastObservedTs = 0;
+    this.focusMetric = null;
+    this.acqHoldAt = 0;
+    this.wrapReleasedAt = 0;
     // Vision state is target-specific — a stale lock or correction from the
     // previous plane must not smear onto the new one. Only the mount prior
     // (a whole pass's median, head frame) carries over: seeded next tick.
@@ -2297,6 +2326,7 @@ export class ControlLoop {
     }
 
     this.visionBusy = true;
+    const gen = this.targetGen;
     try {
       // --- camera-motion-compensated detection ---
       // Decode this frame and diff it against the previous one AFTER cancelling
@@ -2306,6 +2336,7 @@ export class ControlLoop {
       // search, a subtract, a horizon mask, and a blob find. The world-velocity
       // tracker (below) still arbitrates which residual is the plane.
       const cur = await decodeLuma(frame);
+      if (this.targetGen !== gen) return;
       let cands: Detection[] = [];
       let silTried = false;
       let silFound = false;
@@ -2576,11 +2607,13 @@ export class ControlLoop {
             const box = this.lastDetection?.box;
             if (this.frameDims && box) {
               const fm = await measureSharpness(frame, box, this.frameDims.w, this.frameDims.h);
+              if (this.targetGen !== gen) return;
               if (fm) this.focusMetric = { ...fm, t: now };
             }
           } catch {
             /* a bad frame — skip */
           }
+          if (this.targetGen !== gen) return;
         }
 
         // The bias is a slow ADS-B offset: learn it only with the head nearly

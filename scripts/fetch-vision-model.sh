@@ -38,15 +38,17 @@ elif command -v wget >/dev/null; then
 else
   echo "need curl or wget" >&2; exit 1
 fi
-mv "$MODEL_DEST.part" "$MODEL_DEST"
-
 # Sanity: ONNX files start with the protobuf magic; a 404 HTML page does not.
-SIZE=$(wc -c < "$MODEL_DEST")
+# Check the .part file BEFORE moving it into place so a failed download is not
+# locked in as "already present" on the next run.
+SIZE=$(wc -c < "$MODEL_DEST.part")
 if [ "$SIZE" -lt 100000 ]; then
   echo "!! downloaded file is only $SIZE bytes — likely an error page, not a model." >&2
-  echo "   inspect $MODEL_DEST or set MODEL_URL to a working mirror." >&2
+  echo "   removing $MODEL_DEST.part; set MODEL_URL to a working mirror." >&2
+  rm -f "$MODEL_DEST.part"
   exit 1
 fi
+mv "$MODEL_DEST.part" "$MODEL_DEST"
 echo "==> done ($SIZE bytes). Restart skylight-tracker to load it:"
 echo "    sudo systemctl restart skylight-tracker"
 echo "    Verify in the tracker state: vision.net.ready == true"

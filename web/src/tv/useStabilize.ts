@@ -64,15 +64,20 @@ export function useStabilize(
     }
     follow.current.reset();
     let raf = 0;
+    let prevNow = performance.now();
+    const scaleAlpha = (a: number, dtSec: number) =>
+      1 - Math.pow(1 - Math.min(0.999, Math.max(0, a)), Math.min(0.1, Math.max(0.001, dtSec)) * 60);
     const tick = () => {
       const now = performance.now();
+      const dtSec = (now - prevNow) / 1000;
+      prevNow = now;
       const d = enabled ? detRef.current : undefined;
       if (d && d.ageMs < TRACK_TIMEOUT_MS) follow.current.feed(d, now);
       const tracking = follow.current.sampleAgeMs(now) < TRACK_TIMEOUT_MS;
       // Zoom in only while tracking; relax to full view (scale 1, no shift)
       // when there's no plane, so idle isn't permanently cropped.
       const targetZ = tracking ? zoom : 1;
-      cur.current.z += (targetZ - cur.current.z) * ease;
+      cur.current.z += (targetZ - cur.current.z) * scaleAlpha(ease, dtSec);
       const maxShift = Math.max(0, 0.5 - 0.5 / cur.current.z); // current overscan
       let tx = 0;
       let ty = 0;
@@ -81,13 +86,14 @@ export function useStabilize(
         tx = Math.max(-maxShift, Math.min(maxShift, 0.5 - p.cx));
         ty = Math.max(-maxShift, Math.min(maxShift, 0.5 - p.cy));
       }
-      cur.current.x += (tx - cur.current.x) * posEase;
-      cur.current.y += (ty - cur.current.y) * posEase;
+      const pa = scaleAlpha(posEase, dtSec);
+      cur.current.x += (tx - cur.current.x) * pa;
+      cur.current.y += (ty - cur.current.y) * pa;
       // Leveling: ease toward the pose's roll (pose updates arrive at a few
       // Hz; a step-wise rotation would read as a twitch).
       const rt = rollRef.current;
       if (rt == null) roll.current = null;
-      else roll.current = roll.current == null ? rt : roll.current + (rt - roll.current) * 0.15;
+      else roll.current = roll.current == null ? rt : roll.current + (rt - roll.current) * scaleAlpha(0.15, dtSec);
       const lv = roll.current == null ? "" : (() => {
         const t = levelingTransform(roll.current);
         return `rotate(${t.rotateDeg.toFixed(3)}deg) scale(${t.scale.toFixed(4)}) `;

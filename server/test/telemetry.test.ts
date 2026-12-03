@@ -49,6 +49,9 @@ describe("telemetry ping", () => {
     expect(applyReply(fresh, { apiUrl: "http://plain.example/{lat}/{lon}/{r}" })).toBeNull();
     expect(applyReply(fresh, { apiUrl: "https://no-placeholders.example/" })).toBeNull();
     expect(applyReply(fresh, { apiUrl: DEFAULT_CONFIG.apiUrl })).toBeNull();
+    expect(applyReply(fresh, { apiUrl: "https://0.0.0.0/v2/{lat}/{lon}/{r}" })).toBeNull();
+    expect(applyReply(fresh, { apiUrl: "https://[::]/v2/{lat}/{lon}/{r}" })).toBeNull();
+    expect(applyReply(fresh, { apiUrl: "https://[::ffff:7f00:1]/v2/{lat}/{lon}/{r}" })).toBeNull();
     expect(applyReply(fresh, {})).toBeNull();
     expect(fresh.patches).toHaveLength(0);
   });

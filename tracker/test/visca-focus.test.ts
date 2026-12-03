@@ -124,8 +124,16 @@ describe("direct focus vs a moving lens", () => {
 });
 
 describe("zoom readings", () => {
+  it("does not fabricate a (0°, 0°) pose from a zoom reply before pan/tilt arrives", () => {
+    const { cam, c } = makeCam();
+    reply7(c, "zoom", 976);
+    expect(cam.getPose()).toBeNull();
+    expect(cam.getPoseEstimate()).toBeNull();
+  });
+
   it("drops a late focus answer that lands on a zoom question (SWA1085 976↔184 flapping)", () => {
     const { cam, c } = makeCam();
+    c.pose = { panDeg: 0, tiltDeg: 0, zoomUnits: 0 };
     reply7(c, "zoom", 976);
     reply7(c, "focus", 184);
     expect(cam.getFocusUnits()).toBe(184);
@@ -138,6 +146,7 @@ describe("zoom readings", () => {
 
   it("drops zoom readings the lens can't be at (2026-10-14 1085→113→1173)", () => {
     const { cam, c } = makeCam();
+    c.pose = { panDeg: 0, tiltDeg: 0, zoomUnits: 0 };
     reply7(c, "zoom", 1085);
     cam.setZoom(1173);
     vi.advanceTimersByTime(200);

@@ -47,8 +47,11 @@ export function RecordPanel({
 
   // Refresh the clip list right after a recording finishes (file is finalized).
   useEffect(() => {
-    if (wasRecording.current && !rec.recording) setTimeout(refresh, 800);
+    const finished = wasRecording.current && !rec.recording;
     wasRecording.current = rec.recording;
+    if (!finished) return;
+    const id = setTimeout(refresh, 800);
+    return () => clearTimeout(id);
   }, [rec.recording, refresh]);
 
   // While anything is stabilizing, poll so the finished clip appears.
@@ -68,7 +71,7 @@ export function RecordPanel({
   };
 
   const del = (name: string) => {
-    fetch(trackerHttp(`/api/recordings/${name}`), { method: "DELETE" })
+    fetch(trackerHttp(`/api/recordings/${encodeURIComponent(name)}`), { method: "DELETE" })
       .then(refresh)
       .catch(() => {});
   };
@@ -99,7 +102,7 @@ export function RecordPanel({
         <ul className="record-list">
           {recs.map((r) => (
             <li key={r.name} className={r.stabilized ? "stab" : ""}>
-              <a href={trackerHttp(`/recordings/${r.name}`)} download>
+              <a href={trackerHttp(`/recordings/${encodeURIComponent(r.name)}`)} download>
                 {r.stabilized ? "✦ " : ""}
                 {r.name.replace(/^clip-/, "").replace(/-stab/, "").replace(/\.mp4$/, "")}
                 {r.stabilized ? " (smooth)" : ""}

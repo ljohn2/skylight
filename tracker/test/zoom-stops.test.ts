@@ -29,6 +29,16 @@ describe("zoom stops", () => {
     expect(snapToStop(3.0, s)).toBe(3.4);
     expect(snapToStop(80, s)).toBe(56.48);
   });
+
+  it("does not hang on non-positive hfovDeg entries", () => {
+    const z = {
+      ...DEFAULT_CONFIG.tracker.zoom,
+      fovLut: [{ units: 0, hfovDeg: 56.48 }, { units: 1437, hfovDeg: 0 }],
+      stopUnits: [],
+      stopRatio: 1.3,
+    };
+    expect(zoomStopsHfov(z)).toEqual([56.48]);
+  });
 });
 
 import { chooseZoom } from "../src/pointing/zoom.js";

@@ -84,13 +84,15 @@ function bracket(
 ): { loStep: number; hiStep: number; duty: number } {
   const want = Math.abs(dps);
   if (want <= table[0][1]) {
-    return { loStep: STOP_STEP, hiStep: table[0][0], duty: want / table[0][1] };
+    const floor = table[0][1];
+    return { loStep: STOP_STEP, hiStep: table[0][0], duty: floor > 0 ? want / floor : 0 };
   }
   for (let i = 1; i < table.length; i++) {
     if (want <= table[i][1]) {
       const [loStep, loRate] = table[i - 1];
       const [hiStep, hiRate] = table[i];
-      return { loStep, hiStep, duty: (want - loRate) / (hiRate - loRate) };
+      const span = hiRate - loRate;
+      return { loStep, hiStep, duty: span > 0 ? (want - loRate) / span : 1 };
     }
   }
   const top = table[table.length - 1][0];
@@ -130,7 +132,11 @@ export class ViscaCamera implements CameraDriver {
   };
 
   private pose: CameraPose | null = null;
+  /** Zoom position seen before the first pan/tilt reply (kept separate so we
+   *  never fabricate a fake (0°, 0°) pose that defeats blind-drive guards). */
+  private lastZoomUnits: number | null = null;
   private lastInquiryReply = 0;
+  private lastSocketOpenAt = 0;
   /** When the last PAN/TILT position reply landed (zoom replies excluded). */
   private lastPanTiltReplyAt = 0;
   /** Signed commanded rates, deg/s — dead-reckons the pose between replies
@@ -174,11 +180,14 @@ export class ViscaCamera implements CameraDriver {
       // Reply-stall recovery: the firmware addresses replies to the most
       // recent CLIENT and that state machine occasionally wedges (observed
       // during calibration sweeps). A brand-new source port forces it to
-      // re-register us; sequence resets alone do not.
-      if (this.lastInquiryReply && Date.now() - this.lastInquiryReply > 4000) {
+      // re-register us; sequence resets alone do not. Also recover from an
+      // initial-connect stall where no reply has arrived yet.
+      const lastHeard = this.lastInquiryReply || this.lastSocketOpenAt;
+      if (lastHeard && Date.now() - lastHeard > 4000) {
         this.diag.lastError = "inquiry stall — rebinding socket";
         this.openSocket();
-        this.lastInquiryReply = Date.now(); // back off one stall window
+        this.inFlight = 0;
+        if (this.lastInquiryReply) this.lastInquiryReply = Date.now();
       }
       this.inquirePosition();
     }, inquiryMs);
@@ -192,6 +201,10 @@ export class ViscaCamera implements CameraDriver {
     if (this.commandTimer) clearInterval(this.commandTimer);
     this.inquiryTimer = null;
     this.commandTimer = null;
+    if (this.focusFarTimer) {
+      clearTimeout(this.focusFarTimer);
+      this.focusFarTimer = null;
+    }
     const sock = this.socket;
     if (sock) {
       // ALWAYS leave the motors stopped: a velocity drive outlives this
@@ -202,6 +215,7 @@ export class ViscaCamera implements CameraDriver {
       this.latchZoom = null;
       this.sendCommand([0x81, 0x01, 0x06, 0x01, 0x01, 0x01, 0x03, 0x03, 0xff]);
       this.sendCommand([0x81, 0x01, 0x04, 0x07, 0x00, 0xff]);
+      this.sendCommand([0x81, 0x01, 0x04, 0x08, 0x00, 0xff]); // focus stop
       this.socket = null;
       // Give the stop datagrams a beat to flush before tearing down.
       setTimeout(() => {
@@ -224,6 +238,7 @@ export class ViscaCamera implements CameraDriver {
     }
     const sock = dgram.createSocket("udp4");
     this.socket = sock;
+    this.lastSocketOpenAt = Date.now();
     sock.on("message", (msg) => this.onMessage(msg));
     sock.on("error", (err) => {
       this.diag.lastError = `socket: ${err.message}`;
@@ -645,8 +660,8 @@ export class ViscaCamera implements CameraDriver {
     const dir = (v: number, neg: number, pos: number) =>
       v < -0.05 ? neg : v > 0.05 ? pos : 0x03;
     // VISCA speeds: pan 0x01-0x18, tilt 0x01-0x14.
-    const panSpeed = Math.max(1, Math.round(Math.abs(pan) * 0x18));
-    const tiltSpeed = Math.max(1, Math.round(Math.abs(tilt) * 0x14));
+    const panSpeed = Math.min(0x18, Math.max(1, Math.round(Math.abs(pan) * 0x18)));
+    const tiltSpeed = Math.min(0x14, Math.max(1, Math.round(Math.abs(tilt) * 0x14)));
     // Dead-reckon jog motion too (the limit guard rides on these).
     const z = this.currentZoom();
     this.cmdPanDps =
@@ -699,7 +714,7 @@ export class ViscaCamera implements CameraDriver {
    * hundred ms apart). A stuck lens stays at its reading.
    */
   private lensZoomNow(now: number): number {
-    const read = this.pose?.zoomUnits;
+    const read = this.lastZoomUnits ?? this.pose?.zoomUnits;
     if (read == null) return this.currentZoom();
     const goal = this.lastSentZoom;
     if (goal == null || this.lensStuckSec(now) != null) return read;
@@ -723,7 +738,7 @@ export class ViscaCamera implements CameraDriver {
 
   /** Zoom the lens is at (inquiry), else the last commanded, else wide. */
   private currentZoom(): number {
-    return this.pose?.zoomUnits ?? this.lastSentZoom ?? this.o.units.zoomWideUnits;
+    return this.pose?.zoomUnits ?? this.lastZoomUnits ?? this.lastSentZoom ?? this.o.units.zoomWideUnits;
   }
 
   /**
@@ -879,7 +894,7 @@ export class ViscaCamera implements CameraDriver {
    * 100 ms inquiries) is that echo, not a zoom.
    */
   private isFocusEcho(v: number): boolean {
-    const cur = this.pose?.zoomUnits;
+    const cur = this.lastZoomUnits ?? this.pose?.zoomUnits;
     const f = this.focusPos;
     if (cur == null || f == null || Date.now() - f.at > 3000) return false;
     return Math.abs(v - f.units) <= 2 && Math.abs(v - cur) > 100;
@@ -900,7 +915,7 @@ export class ViscaCamera implements CameraDriver {
   private zoomOddAt = 0;
   private lastZoomReadAt = 0;
   private isZoomJump(v: number): boolean {
-    const cur = this.pose?.zoomUnits;
+    const cur = this.lastZoomUnits;
     const now = Date.now();
     const dt = now - this.lastZoomReadAt;
     const cmd = this.lastSentZoom ?? cur;
@@ -1035,7 +1050,7 @@ export class ViscaCamera implements CameraDriver {
   }
 
   private sendCommand(payload: number[]): void {
-    this.inFlight++;
+    this.inFlight = Math.min(100, this.inFlight + 1);
     this.transmit(PT_COMMAND, payload);
   }
 
@@ -1088,7 +1103,7 @@ export class ViscaCamera implements CameraDriver {
         this.pose = {
           panDeg: panUnitsToDeg(pan, this.o.units),
           tiltDeg: tiltUnitsToDeg(tilt, this.o.units),
-          zoomUnits: this.pose?.zoomUnits ?? 0,
+          zoomUnits: this.pose?.zoomUnits ?? this.lastZoomUnits ?? 0,
         };
       } else if (payload.length === 7 && payload[payload.length - 1] === 0xff) {
         const v = fromNibbles(payload.subarray(2, 6)); // 16-bit signed
@@ -1112,11 +1127,14 @@ export class ViscaCamera implements CameraDriver {
         this.noteZoomReading(zoom);
         this.checkZoomDelivery(zoom);
         this.lastInquiryReply = Date.now();
-        this.pose = {
-          panDeg: this.pose?.panDeg ?? 0,
-          tiltDeg: this.pose?.tiltDeg ?? 0,
-          zoomUnits: zoom,
-        };
+        this.lastZoomUnits = zoom;
+        if (this.pose) {
+          this.pose = {
+            panDeg: this.pose.panDeg,
+            tiltDeg: this.pose.tiltDeg,
+            zoomUnits: zoom,
+          };
+        }
       } else {
         // Plain command completion.
         this.inFlight = Math.max(0, this.inFlight - 1);

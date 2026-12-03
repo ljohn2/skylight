@@ -10,3 +10,4 @@ export * from "./camera.js";
 export * from "./camera-profile.js";
 export * from "./aim.js";
 export * from "./tracker-messages.js";
+export * from "./allowed-hosts.js";

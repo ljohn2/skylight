@@ -754,10 +754,19 @@ export function assessInChild(
     };
     let stderr = "";
     let child: ReturnType<typeof spawn>;
+    const isPosix = process.platform !== "win32";
     try {
-      child = niceness > 0
-        ? spawn("nice", ["-n", String(niceness), process.execPath, ...args], { cwd: TRACKER_DIR, stdio: ["ignore", "ignore", "pipe"] })
-        : spawn(process.execPath, args, { cwd: TRACKER_DIR, stdio: ["ignore", "ignore", "pipe"] });
+      child = isPosix && niceness > 0
+        ? spawn("nice", ["-n", String(niceness), process.execPath, ...args], {
+            cwd: TRACKER_DIR,
+            stdio: ["ignore", "ignore", "pipe"],
+            detached: true,
+          })
+        : spawn(process.execPath, args, {
+            cwd: TRACKER_DIR,
+            stdio: ["ignore", "ignore", "pipe"],
+            detached: isPosix,
+          });
     } catch (err) {
       console.error(`[passes] quality child: ${String(err)}`);
       resolve(null);
@@ -765,7 +774,15 @@ export function assessInChild(
     }
     const timer = setTimeout(() => {
       console.error(`[passes] quality child timed out after ${timeoutMs} ms`);
-      child.kill("SIGKILL");
+      if (isPosix && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      } else {
+        child.kill("SIGKILL");
+      }
       finish(null);
     }, timeoutMs);
     child.stderr?.on("data", (d: Buffer) => {

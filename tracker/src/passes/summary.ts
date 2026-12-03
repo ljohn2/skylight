@@ -565,5 +565,6 @@ export function pickPosterTime(
 /** `<UTC start, basic ISO, seconds>-<icao hex>`, e.g. 20261010T235405Z-a622bc. */
 export function passId(startedAt: number, hex: string): string {
   const stamp = new Date(startedAt).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-  return `${stamp}-${hex.toLowerCase()}`;
+  const safeHex = hex.toLowerCase().replace(/[^0-9a-f~]/g, "").slice(0, 12) || "unknown";
+  return `${stamp}-${safeHex}`;
 }

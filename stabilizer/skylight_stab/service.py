@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -22,6 +23,17 @@ from . import archive as A
 
 WORK = os.environ.get("STAB_WORK_DIR", os.path.expanduser("~/.cache/skylight-stabilizer"))
 MAX_FAILURES = 3
+ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f~]{1,12}$")
+
+
+def _safe_work_dir(pid: str) -> str:
+    if not ID_RE.match(pid):
+        raise ValueError(f"invalid pass id: {pid!r}")
+    root = os.path.realpath(WORK)
+    target = os.path.realpath(os.path.join(root, pid))
+    if os.path.commonpath([root, target]) != root or target == root:
+        raise ValueError(f"pass id escapes work dir: {pid!r}")
+    return target
 
 
 def _log(*a):
@@ -33,6 +45,7 @@ def _log(*a):
 def process_one(pid: str, *, force: bool = False, threads: int = 4, keep: bool = False) -> int:
     from .pipeline import stabilize  # heavy imports only in the worker process
 
+    d = _safe_work_dir(pid)
     one = A.get_pass(pid)
     meta = one.get("meta") or {}
     md = meta.get("media") or {}
@@ -42,8 +55,9 @@ def process_one(pid: str, *, force: bool = False, threads: int = 4, keep: bool =
     if not one.get("has_clip"):
         _log(pid, "no clip")
         return 0
-    d = os.path.join(WORK, pid)
     os.makedirs(d, exist_ok=True)
+    prev_term = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         clip = os.path.join(d, "clip.mp4")
         A.download(pid, "clip.mp4", clip)
@@ -64,6 +78,7 @@ def process_one(pid: str, *, force: bool = False, threads: int = 4, keep: bool =
         mark(pid, summary)
         return 0
     finally:
+        signal.signal(signal.SIGTERM, prev_term)
         if not keep:
             shutil.rmtree(d, ignore_errors=True)
 

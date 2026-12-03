@@ -39,17 +39,32 @@ interface Probe {
   duration: number;
 }
 
+function escapeFilterPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
 function ffprobe(path: string): Promise<Probe> {
   return new Promise((resolve, reject) => {
     const p = spawn("ffprobe", [
       "-v", "error", "-select_streams", "v:0",
       "-show_entries", "stream=width,height,r_frame_rate,nb_read_frames:format=duration",
       "-count_frames", "-of", "json", path,
-    ]);
+    ], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      p.kill("SIGKILL");
+      reject(new Error("ffprobe timed out"));
+    }, 60_000);
     p.stdout.on("data", (c) => (out += c));
-    p.on("error", reject);
-    p.on("close", () => {
+    p.stderr.on("data", (c) => (err = (err + c.toString()).slice(-500)));
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(`ffprobe ${code}: ${err}`));
       try {
         const j = JSON.parse(out);
         const s = j.streams[0];
@@ -74,7 +89,12 @@ function detectTrack(path: string): Promise<({ cx: number; cy: number } | null)[
     const ff = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-i", path,
       "-vf", `scale=${DW}:${DH},format=gray`, "-f", "rawvideo", "pipe:1",
-    ]);
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    ff.stderr.resume();
+    const timer = setTimeout(() => {
+      ff.kill("SIGKILL");
+      reject(new Error("ffmpeg detectTrack timed out"));
+    }, 5 * 60_000);
     const frameBytes = DW * DH;
     let buf = Buffer.alloc(0);
     let prev: Uint8Array | null = null;
@@ -133,8 +153,14 @@ function detectTrack(path: string): Promise<({ cx: number; cy: number } | null)[
         buf = buf.subarray(frameBytes);
       }
     });
-    ff.on("error", reject);
-    ff.on("close", () => resolve(track));
+    ff.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    ff.on("close", () => {
+      clearTimeout(timer);
+      resolve(track);
+    });
   });
 }
 
@@ -269,23 +295,40 @@ export async function stabilizeClip(
 
   const outH = opts.outH ?? 720;
   const outW = Math.round((outH * 16) / 9 / 2) * 2;
-  await new Promise<void>((resolve, reject) => {
-    // niced + thread-capped so the offline encode yields to the live tracker on
-    // the already-busy Pi (no hardware H.264 encoder, so this is software x264).
-    const ff = spawn("nice", [
-      "-n", "19", "ffmpeg",
-      "-hide_banner", "-loglevel", "error", "-y", "-threads", "2", "-i", src,
-      "-vf", `sendcmd=f=${cmdFile},crop=${cw}:${ch}:0:0,scale=${outW}:${outH}`,
-      "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-      "-movflags", "+faststart", out,
-    ]);
-    let err = "";
-    ff.stderr.on("data", (c) => (err = (err + c.toString()).slice(-500)));
-    ff.on("error", reject);
-    ff.on("close", (code) =>
-      code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}: ${err}`)),
-    );
-  });
-  await unlink(cmdFile).catch(() => {});
+  const ffArgs = [
+    "-hide_banner", "-loglevel", "error", "-y", "-threads", "2", "-i", src,
+    "-vf", `sendcmd=f='${escapeFilterPath(cmdFile)}',crop=${cw}:${ch}:0:0,scale=${outW}:${outH}`,
+    "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+    "-movflags", "+faststart", out,
+  ];
+  try {
+    await new Promise<void>((resolve, reject) => {
+      // niced + thread-capped so the offline encode yields to the live tracker on
+      // the already-busy Pi (no hardware H.264 encoder, so this is software x264).
+      const useNice = process.platform !== "win32";
+      const ff = spawn(
+        useNice ? "nice" : "ffmpeg",
+        useNice ? ["-n", "19", "ffmpeg", ...ffArgs] : ffArgs,
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      let err = "";
+      const timer = setTimeout(() => {
+        ff.kill("SIGKILL");
+        reject(new Error("ffmpeg stabilize timed out"));
+      }, 10 * 60_000);
+      ff.stderr.on("data", (c) => (err = (err + c.toString()).slice(-500)));
+      ff.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      ff.on("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg ${code}: ${err}`));
+      });
+    });
+  } finally {
+    await unlink(cmdFile).catch(() => {});
+  }
   opts.onProgress?.(1);
 }

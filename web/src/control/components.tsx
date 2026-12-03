@@ -58,16 +58,21 @@ export function Slider({
   const safeValue = Number.isFinite(value) ? value : min;
   const [active, setActive] = useState(false);
   const [local, setLocal] = useState(safeValue);
+  const [textDraft, setTextDraft] = useState<string | null>(null);
   useEffect(() => {
     if (!active) setLocal(safeValue);
   }, [safeValue, active]);
 
   const display = active ? local : safeValue;
   const handleChange = (v: number) => {
+    if (!Number.isFinite(v)) return;
     setLocal(v);
     onChange(v);
   };
-  const release = () => setActive(false);
+  const release = () => {
+    setActive(false);
+    setTextDraft(null);
+  };
 
   return (
     <div className="slider">
@@ -90,10 +95,19 @@ export function Slider({
           min={min}
           max={max}
           step={step}
-          value={round(display, step >= 1 ? 0 : 1)}
-          onFocus={() => setActive(true)}
+          value={textDraft ?? String(round(display, step >= 1 ? 0 : 1))}
+          onFocus={() => {
+            setActive(true);
+            setTextDraft(String(round(display, step >= 1 ? 0 : 1)));
+          }}
           onBlur={release}
-          onChange={(e) => handleChange(Number(e.target.value))}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setTextDraft(raw);
+            if (raw.trim() === "") return;
+            const n = Number(raw);
+            if (Number.isFinite(n)) handleChange(n);
+          }}
         />
         {unit}
       </span>

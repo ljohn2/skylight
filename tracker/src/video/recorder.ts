@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { stabilizeClip } from "./stabilize.js";
 
 export interface RecordingInfo {
@@ -101,6 +101,12 @@ export class VideoRecorder {
     proc.stderr?.on("data", (c: Buffer) => {
       errTail = (errTail + c.toString()).slice(-400);
     });
+    proc.on("error", (err) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.current = null;
+      console.error(`[rec-video] ffmpeg spawn failed: ${err.message}`);
+    });
     proc.on("exit", (code) => {
       if (this.proc !== proc) return;
       const finished = this.current;
@@ -147,13 +153,22 @@ export class VideoRecorder {
           /* exiting anyway */
         }
       }
-    }, 2000);
+    }, 2000).unref?.();
+    setTimeout(() => {
+      if (proc.exitCode === null) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          /* already exited */
+        }
+      }
+    }, 5000).unref?.();
   }
 
   /** Crop the clip to a smooth plane-locked version, in the background. */
   private autoStabilize(rawPath: string): void {
     const outPath = rawPath.replace(/\.mp4$/, "-stab.mp4");
-    const outName = outPath.split("/").pop()!;
+    const outName = basename(outPath);
     this.stabilizing.add(outName);
     console.log(`[rec-video] stabilizing -> ${outName}`);
     stabilizeClip(rawPath, outPath)

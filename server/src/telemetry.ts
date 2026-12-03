@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { arch } from "node:os";
-import { DEFAULT_CONFIG, type Config, type DataSource } from "@shared/index.js";
+import { DEFAULT_CONFIG, buildHostMatcher, type Config, type DataSource } from "@shared/index.js";
 
 export const DEFAULT_TELEMETRY_URL = "https://telemetry.skylightceiling.com/ping";
 const FIRST_PING_MS = 90_000;
@@ -43,20 +43,43 @@ export function buildPing(id: string, version: string, source: DataSource, model
   return { id, version, source, arch: arch(), model };
 }
 
+const LOCAL_LAN_MATCHER = buildHostMatcher({ ALLOW_PRIVATE_LAN: "1" });
+
 /** Pure: apply a reply's remote defaults. Returns a log line or null. */
 export function applyReply(store: TelemetryStore, reply: PingReply): string | null {
   const url = reply.apiUrl;
   if (
-    typeof url === "string" &&
-    url.startsWith("https://") &&
-    url.includes("{lat}") &&
-    url !== DEFAULT_CONFIG.apiUrl &&
-    store.get().apiUrl === DEFAULT_CONFIG.apiUrl
+    typeof url !== "string" ||
+    url === DEFAULT_CONFIG.apiUrl ||
+    store.get().apiUrl !== DEFAULT_CONFIG.apiUrl
   ) {
-    store.patch({ apiUrl: url });
-    return `aggregator URL updated from the shipped default to ${url}`;
+    return null;
   }
-  return null;
+  if (!url.includes("{lat}") || !url.includes("{lon}") || !url.includes("{r}")) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // Never redirect the aggregator feed to non-HTTPS, credentialed, unspecified,
+  // IPv4-mapped IPv6, or local/LAN hosts.
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host.startsWith("::ffff:") ||
+    LOCAL_LAN_MATCHER.test(parsed.hostname)
+  ) {
+    return null;
+  }
+  store.patch({ apiUrl: url });
+  return `aggregator URL updated from the shipped default to ${url}`;
 }
 
 /** Random id, created once and persisted with the rest of the config. */

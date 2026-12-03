@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHostMatcher, originHostname } from "../src/allowed-hosts.js";
+import { buildHostMatcher, isOriginAllowed, originHostname } from "../src/allowed-hosts.js";
 
 // The host/origin allowlist is a security boundary (DNS-rebinding + cross-site
 // WS hijack). These tests lock in the allow set AND, more importantly, the
@@ -39,6 +39,8 @@ describe("buildHostMatcher (default topology)", () => {
       "127-0-0-1.attacker.com", // nip.io-style
       "10.0.0.1.evil.com",
       "notlocalhost",
+      "[::1].evil.com",
+      "[::1]:abc",
     ]) {
       expect(m.test(h), h).toBe(false);
     }
@@ -96,5 +98,13 @@ describe("originHostname", () => {
   it("returns null for missing / opaque origins", () => {
     expect(originHostname(undefined)).toBe(null);
     expect(originHostname("null")).toBe(null);
+  });
+
+  it("allows unbracketed IPv6 loopback from Origin headers", () => {
+    const m = buildHostMatcher({});
+    expect(m.test("::1")).toBe(true);
+    expect(isOriginAllowed("http://[::1]:3000", m)).toBe(true);
+    expect(isOriginAllowed("https://evil.com", m)).toBe(false);
+    expect(isOriginAllowed(undefined, m, "cross-site")).toBe(false);
   });
 });

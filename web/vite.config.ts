@@ -17,7 +17,11 @@ export default defineConfig({
     proxy: {
       // tracker first: more specific prefixes win over the bare /api below
       "/api/tracker": { target: TRACKER, changeOrigin: true },
+      "/api/recordings": { target: TRACKER, changeOrigin: true },
+      "/api/record": { target: TRACKER, changeOrigin: true },
+      "/recordings": { target: TRACKER, changeOrigin: true },
       "/tracker-ws": { target: TRACKER, ws: true, changeOrigin: true },
+      "/video-ws": { target: TRACKER, ws: true, changeOrigin: true },
       "/video": { target: TRACKER, changeOrigin: true },
       "/frame.jpg": { target: TRACKER, changeOrigin: true },
       "/api": { target: SERVER, changeOrigin: true },

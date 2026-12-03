@@ -20,6 +20,11 @@ export class Recorder {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     this.path = join(this.dir, `session-${stamp}.jsonl`);
     this.stream = createWriteStream(this.path, { flags: "a" });
+    this.stream.on("error", (err) => {
+      console.error(`[record] write error (${this.path}):`, err.message);
+      this.stream = null;
+      this.path = null;
+    });
     this.write("meta", { startedAt: Date.now() });
     console.log(`[record] -> ${this.path}`);
     return this.path;

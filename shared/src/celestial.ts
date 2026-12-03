@@ -94,6 +94,7 @@ function bodyAltAz(
   return { az: hor.azimuth, alt: hor.altitude };
 }
 
+const SATREC_CACHE_MAX = 2000;
 const satrecCache = new Map<string, satelliteNS.SatRec>();
 function getSatrec(tle: Tle): satelliteNS.SatRec | null {
   const key = tle.line1 + tle.line2;
@@ -103,6 +104,10 @@ function getSatrec(tle: Tle): satelliteNS.SatRec | null {
       rec = satellite.twoline2satrec(tle.line1, tle.line2);
     } catch {
       return null;
+    }
+    if (satrecCache.size >= SATREC_CACHE_MAX) {
+      const oldest = satrecCache.keys().next().value;
+      if (oldest !== undefined) satrecCache.delete(oldest);
     }
     satrecCache.set(key, rec);
   }

@@ -30,11 +30,17 @@ export class Connection {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private buildCheckTimer: ReturnType<typeof setInterval> | null = null;
   private lastBuildCheckAt = 0;
+  private buildCheckInFlight = false;
+  private backoffMs = 1500;
   private closed = false;
   private everConnected = false;
+  // Only track Vite's hashed production asset bundle so dev servers and
+  // injected browser-extension scripts cannot trigger false reload loops.
   private initialScriptSrc: string | null =
     typeof document !== "undefined"
-      ? document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute("src") ?? null
+      ? document
+          .querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/"]')
+          ?.getAttribute("src") ?? null
       : null;
 
   state: StreamState = {
@@ -50,9 +56,16 @@ export class Connection {
 
   connect(): void {
     this.closed = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.open();
-    if (!this.buildCheckTimer && typeof window !== "undefined") {
-      this.buildCheckTimer = setInterval(() => void this.reloadIfBuildChanged(), 10_000);
+    if (!this.buildCheckTimer && this.initialScriptSrc && typeof window !== "undefined") {
+      this.buildCheckTimer = setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        void this.reloadIfBuildChanged();
+      }, 60_000);
     }
   }
 
@@ -61,14 +74,34 @@ export class Connection {
     return `${proto}://${location.host}/ws`;
   }
 
-  private open(): void {
+  private detachWs(): void {
+    const old = this.ws;
+    this.ws = null;
+    if (!old) return;
+    old.onopen = null;
+    old.onclose = null;
+    old.onerror = null;
+    old.onmessage = null;
     try {
-      this.ws = new WebSocket(this.url());
+      old.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private open(): void {
+    this.detachWs();
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url());
     } catch {
       this.scheduleReconnect();
       return;
     }
-    this.ws.onopen = () => {
+    this.ws = ws;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.backoffMs = 1500;
       if (this.everConnected) {
         void this.reloadIfBuildChanged();
       }
@@ -76,33 +109,42 @@ export class Connection {
       this.send({ type: "hello", role: this.role });
       this.update({ connected: true });
     };
-    this.ws.onclose = () => {
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.update({ connected: false });
       this.scheduleReconnect();
     };
-    this.ws.onerror = () => this.ws?.close();
-    this.ws.onmessage = (ev) => this.onMessage(ev.data as string);
+    ws.onerror = () => {
+      if (this.ws === ws) ws.close();
+    };
+    ws.onmessage = (ev) => {
+      if (this.ws === ws) this.onMessage(ev.data as string);
+    };
   }
 
   private scheduleReconnect(): void {
     if (this.closed || this.reconnectTimer) return;
+    const delay = this.backoffMs;
+    this.backoffMs = Math.min(15_000, Math.round(this.backoffMs * 1.5));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closed) this.open();
-    }, 1500);
+    }, delay);
   }
 
   private onMessage(raw: string): void {
     let msg: ServerMessage;
     try {
-      msg = JSON.parse(raw) as ServerMessage;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      msg = parsed as ServerMessage;
     } catch {
       return;
     }
     switch (msg.type) {
       case "config":
-        this.update({ config: mergeConfig(DEFAULT_CONFIG, msg.config) });
-        void this.reloadIfBuildChanged();
+        this.update({ config: mergeConfig(DEFAULT_CONFIG, msg.config ?? {}) });
         break;
       case "aircraft":
         this.update({ now: msg.now, aircraft: msg.aircraft });
@@ -141,29 +183,44 @@ export class Connection {
   }
 
   private async reloadIfBuildChanged(): Promise<void> {
-    if (!this.initialScriptSrc || typeof window === "undefined") return;
+    if (this.closed || this.buildCheckInFlight || !this.initialScriptSrc || typeof window === "undefined") {
+      return;
+    }
     const now = Date.now();
     if (now - this.lastBuildCheckAt < 4000) return;
     this.lastBuildCheckAt = now;
+    this.buildCheckInFlight = true;
     try {
-      const res = await fetch(`${window.location.pathname}?_t=${now}`, { cache: "no-store" });
-      if (!res.ok) return;
+      const res = await fetch(`${window.location.pathname}?_t=${now}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok || this.closed) return;
       const html = await res.text();
-      if (html.includes('<script type="module"') && !html.includes(this.initialScriptSrc)) {
+      if (
+        !this.closed &&
+        /\/assets\/[^"']+\.js/.test(html) &&
+        !html.includes(this.initialScriptSrc)
+      ) {
         window.location.reload();
       }
     } catch {
       /* ignore */
+    } finally {
+      this.buildCheckInFlight = false;
     }
   }
 
   close(): void {
     this.closed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.buildCheckTimer) {
       clearInterval(this.buildCheckTimer);
       this.buildCheckTimer = null;
     }
-    this.ws?.close();
+    this.detachWs();
   }
 }

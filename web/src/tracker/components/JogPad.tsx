@@ -1,7 +1,7 @@
 // Manual pan/tilt/zoom jog: hold a button to move, release to stop. Drives
 // calibration captures and all the hardware bring-up milestones.
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TrackerConnection } from "../connection.js";
 
 export function JogPad({ conn }: { conn: TrackerConnection }) {
@@ -12,11 +12,26 @@ export function JogPad({ conn }: { conn: TrackerConnection }) {
     active.current = true;
     conn.send({ type: "jog", pan: pan * speed, tilt: tilt * speed, zoom: zoom * speed });
   };
-  const stop = () => {
+  const stop = useCallback(() => {
     if (!active.current) return;
     active.current = false;
     conn.send({ type: "stopJog" });
-  };
+  }, [conn]);
+
+  // Never leave physical PTZ motors running if the tab loses focus, the phone
+  // locks, or the component unmounts mid-press.
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState !== "visible") stop();
+    };
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", onHidden);
+      stop();
+    };
+  }, [stop]);
 
   const btn = (label: string, pan: number, tilt: number, zoom: number, cls = "") => (
     <button

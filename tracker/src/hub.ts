@@ -5,8 +5,11 @@ import { createServer, type Server } from "node:http";
 import express from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import {
+  buildHostMatcher,
+  isOriginAllowed,
   mergeTrackerConfig,
   type Config,
+  type HostMatcher,
   type TrackerClientMessage,
   type TrackerServerMessage,
 } from "@shared/index.js";
@@ -17,6 +20,8 @@ import type { VideoStream } from "./video/stream.js";
 import type { VideoRecorder } from "./video/recorder.js";
 
 const STATE_HZ = 10;
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+const HEX_RE = /^[0-9a-f~]{1,12}$/i;
 
 export class TrackerHub {
   readonly server: Server;
@@ -30,14 +35,28 @@ export class TrackerHub {
     private recorder: Recorder,
     private video: VideoStream,
     private videoRec: VideoRecorder,
+    hostMatcher: HostMatcher = buildHostMatcher(process.env),
   ) {
     const app = express();
+    // DNS-rebinding gate matching server/: reject requests whose Host header is
+    // outside the allowlist before routing or body parsing.
+    app.use((req, res, next) => {
+      if (!hostMatcher.test(req.headers.host)) {
+        res
+          .status(403)
+          .type("text/plain")
+          .send("Forbidden: Host header not in allowlist.\n");
+        return;
+      }
+      next();
+    });
     // The debug UI is served from :3000 but talks to this tracker on :3001 of
     // the SAME host, so its fetch()es are cross-origin. Allow cross-port reads
     // from the same hostname (covers prod :3000, dev :5173, and LAN-IP access)
     // while still rejecting foreign origins; answer the CORS preflight.
     app.use((req, res, next) => {
       const origin = req.headers.origin;
+      const sfs = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined;
       if (origin) {
         let sameHost = false;
         try {
@@ -45,7 +64,7 @@ export class TrackerHub {
         } catch {
           /* malformed Origin — treat as not allowed */
         }
-        if (sameHost) {
+        if (sameHost && isOriginAllowed(origin, hostMatcher, sfs)) {
           res.setHeader("Access-Control-Allow-Origin", origin);
           res.setHeader("Vary", "Origin");
           res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
@@ -53,9 +72,18 @@ export class TrackerHub {
         }
       }
       if (req.method === "OPTIONS") return res.sendStatus(204);
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        if (!isOriginAllowed(origin, hostMatcher, sfs)) {
+          res
+            .status(403)
+            .type("text/plain")
+            .send("Forbidden: cross-origin state mutation blocked.\n");
+          return;
+        }
+      }
       next();
     });
-    app.use(express.json());
+    app.use(express.json({ limit: "256kb" }));
 
     app.get("/api/tracker/health", (_req, res) => res.json({ ok: true }));
     app.get("/api/tracker/state", (_req, res) => res.json(this.loop.getState()));
@@ -90,7 +118,7 @@ export class TrackerHub {
     // noServer: multiple WS endpoints share this HTTP server; a single
     // upgrade router in index.ts dispatches by path (two `ws` servers with
     // {server, path} 400-reject each other's upgrades).
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
     this.wss.on("connection", (ws) => this.onConnect(ws));
   }
 
@@ -106,7 +134,15 @@ export class TrackerHub {
   }
 
   stop(): void {
-    if (this.stateTimer) clearInterval(this.stateTimer);
+    if (this.stateTimer) {
+      clearInterval(this.stateTimer);
+      this.stateTimer = null;
+    }
+    for (const ws of this.clients) {
+      try { ws.close(); } catch { /* ignore */ }
+    }
+    this.clients.clear();
+    this.wss.close();
     this.server.close();
   }
 
@@ -127,7 +163,9 @@ export class TrackerHub {
   private onMessage(raw: string): void {
     let msg: TrackerClientMessage;
     try {
-      msg = JSON.parse(raw) as TrackerClientMessage;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      msg = parsed as TrackerClientMessage;
     } catch {
       return;
     }
@@ -135,27 +173,57 @@ export class TrackerHub {
       case "hello":
         break;
       case "setMode":
-        this.loop.setMode(msg.mode);
+        if (msg.mode === "idle" || msg.mode === "auto" || msg.mode === "manual" || msg.mode === "calibrate") {
+          this.loop.setMode(msg.mode);
+        }
         break;
       case "setTargetMode":
-        this.loop.setTargetMode(msg.mode);
+        if (
+          msg.mode === "overhead" ||
+          msg.mode === "closest" ||
+          msg.mode === "approach" ||
+          msg.mode === "sticky"
+        ) {
+          this.loop.setTargetMode(msg.mode);
+        }
         break;
       case "jog":
-        this.loop.jog(msg.pan, msg.tilt, msg.zoom);
+        if (
+          Number.isFinite(msg.pan) &&
+          Number.isFinite(msg.tilt) &&
+          Number.isFinite(msg.zoom)
+        ) {
+          this.loop.jog(
+            Math.max(-1, Math.min(1, msg.pan)),
+            Math.max(-1, Math.min(1, msg.tilt)),
+            Math.max(-1, Math.min(1, msg.zoom)),
+          );
+        }
         break;
       case "stopJog":
         this.loop.stopJog();
         break;
       case "manualTarget":
-        this.loop.manualTarget(msg.hex);
+        if (msg.hex === null || (typeof msg.hex === "string" && HEX_RE.test(msg.hex))) {
+          this.loop.manualTarget(msg.hex);
+        }
         break;
       case "gotoAzEl":
-        this.loop.gotoAzEl(msg.azDeg, msg.elDeg);
+        if (Number.isFinite(msg.azDeg) && Number.isFinite(msg.elDeg)) {
+          this.loop.gotoAzEl(msg.azDeg, msg.elDeg);
+        }
         break;
       case "gotoPanTilt":
-        this.loop.gotoPanTilt(msg.panDeg, msg.tiltDeg, msg.zoomUnits);
+        if (
+          Number.isFinite(msg.panDeg) &&
+          Number.isFinite(msg.tiltDeg) &&
+          (msg.zoomUnits === undefined || Number.isFinite(msg.zoomUnits))
+        ) {
+          this.loop.gotoPanTilt(msg.panDeg, msg.tiltDeg, msg.zoomUnits);
+        }
         break;
       case "patchTracker": {
+        if (!msg.patch || typeof msg.patch !== "object" || Array.isArray(msg.patch)) return;
         const merged = mergeTrackerConfig(
           this.upstream.getConfig().tracker,
           msg.patch,
@@ -203,11 +271,15 @@ export class TrackerHub {
   private broadcast(msg: TrackerServerMessage): void {
     const data = JSON.stringify(msg);
     for (const ws of this.clients) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(data);
+      if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < MAX_BUFFERED_BYTES) {
+        ws.send(data);
+      }
     }
   }
 
   private send(ws: WebSocket, msg: TrackerServerMessage): void {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < MAX_BUFFERED_BYTES) {
+      ws.send(JSON.stringify(msg));
+    }
   }
 }

@@ -3,7 +3,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import type { PassArchiveStatus, TrackerState } from "@shared/index.js";
+import { buildHostMatcher, isOriginAllowed, type PassArchiveStatus, type TrackerState } from "@shared/index.js";
 import type { CameraDriver } from "./camera/driver.js";
 import { SimCamera } from "./camera/sim.js";
 import { ViscaCamera } from "./camera/visca.js";
@@ -140,7 +140,8 @@ async function main(): Promise<void> {
   );
   loop.onEvent((e) => archive.onLoopEvent(e));
 
-  const hub = new TrackerHub(loop, upstream, recorder, video, videoRec);
+  const hostMatcher = buildHostMatcher(process.env);
+  const hub = new TrackerHub(loop, upstream, recorder, video, videoRec, hostMatcher);
 
   upstream.start();
   getDriver(); // instantiate per current config
@@ -157,8 +158,16 @@ async function main(): Promise<void> {
   }
   mse.attach();
   // Single upgrade router: two `ws` servers attached to the same HTTP server
-  // 400-reject each other's paths, so dispatch manually.
+  // 400-reject each other's paths, so dispatch manually — after checking both
+  // Host (DNS rebinding) and Origin (CSWSH) against the shared allowlist.
   hub.server.on("upgrade", (req, socket, head) => {
+    const origin = req.headers.origin;
+    const sfs = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined;
+    if (!hostMatcher.test(req.headers.host) || !isOriginAllowed(origin, hostMatcher, sfs)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const path = (req.url ?? "").split("?")[0];
     if (path === "/tracker-ws") hub.handleUpgrade(req, socket, head);
     else if (path === "/video-ws") mse.handleUpgrade(req, socket, head);
@@ -168,6 +177,7 @@ async function main(): Promise<void> {
 
   if (REPLAY) console.log(`[tracker] REPLAY mode: ${REPLAY}`);
   console.log(`[tracker] upstream: ${REPLAY ?? SERVER_WS}`);
+  console.log(`[tracker] host allowlist: ${hostMatcher.describe()}`);
 
   // Graceful shutdown: the camera keeps executing its last velocity drive
   // after this process dies — without an explicit stop it grinds the ±175°
@@ -178,8 +188,11 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[tracker] ${signal} — stopping motors and exiting`);
+    hub.stop();
+    upstream.stop();
     loop.stop();
     videoRec.stop(); // finalize an in-progress clip
+    recorder.stop();
     try {
       driver?.stop();
     } catch {
@@ -191,6 +204,8 @@ async function main(): Promise<void> {
     const archiveDone = archive.stop().catch(() => {});
     const bound = new Promise<void>((r) => setTimeout(r, 8000));
     void Promise.race([archiveDone, bound]).then(() => {
+      video.stop();
+      mse.stop();
       setTimeout(() => process.exit(0), Math.max(0, exitAt - Date.now()));
     });
   };

@@ -59,9 +59,10 @@ export function sharpnessOf(l: Uint8Array, w: number, h: number): Sharpness | nu
       g.push(Math.hypot(gx, gy) / 8); // a linear ramp of r px reads edgePx ≈ r (a hard step ≈ 2)
     }
   }
+  if (g.length === 0) return null;
   g.sort((a, b) => a - b);
   // Steepest edges: the top 0.5% (at least a handful of pixels).
-  const k = Math.max(5, Math.floor(0.005 * g.length));
+  const k = Math.min(g.length, Math.max(5, Math.floor(0.005 * g.length)));
   let s = 0;
   for (let i = g.length - k; i < g.length; i++) s += g[i];
   const gTop = s / k;

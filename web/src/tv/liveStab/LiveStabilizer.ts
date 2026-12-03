@@ -201,7 +201,9 @@ export class LiveStabilizer {
 
   private progLuma!: WebGLProgram;
   private progWarp!: WebGLProgram;
+  private uniformCache = new WeakMap<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private vao!: WebGLVertexArrayObject;
+  private vbo!: WebGLBuffer;
   private fb!: WebGLFramebuffer;
   private fbTex!: WebGLTexture;
   private dispTex: WebGLTexture | null = null;
@@ -295,12 +297,34 @@ export class LiveStabilizer {
       return s;
     };
     const p = gl.createProgram()!;
-    gl.attachShader(p, mk(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+    const vs = mk(gl.VERTEX_SHADER, VS);
+    const fsh = mk(gl.FRAGMENT_SHADER, fs);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fsh);
     gl.bindAttribLocation(p, 0, "p");
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link");
+    gl.detachShader(p, vs);
+    gl.detachShader(p, fsh);
+    gl.deleteShader(vs);
+    gl.deleteShader(fsh);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(p) ?? "link";
+      gl.deleteProgram(p);
+      throw new Error(log);
+    }
     return p;
+  }
+
+  private uniformLoc(prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let m = this.uniformCache.get(prog);
+    if (!m) {
+      m = new Map();
+      this.uniformCache.set(prog, m);
+    }
+    if (m.has(name)) return m.get(name)!;
+    const loc = this.gl.getUniformLocation(prog, name);
+    m.set(name, loc);
+    return loc;
   }
 
   private tex(w: number, h: number, levels = 1, fmt?: number): WebGLTexture {
@@ -321,7 +345,8 @@ export class LiveStabilizer {
     this.progWarp = this.compile(FS_WARP);
     this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
-    const buf = gl.createBuffer();
+    const buf = gl.createBuffer()!;
+    this.vbo = buf;
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -419,10 +444,29 @@ export class LiveStabilizer {
     this.stop();
     this.canvas.removeEventListener("webglcontextlost", this.onLost);
     const gl = this.gl;
+    for (const pd of this.pending) {
+      gl.deleteSync(pd.fence);
+    }
+    this.pending = [];
     for (const t of this.ring) gl.deleteTexture(t);
     this.ring = [];
-    if (this.dispTex) gl.deleteTexture(this.dispTex);
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    for (const b of this.pbos) gl.deleteBuffer(b);
+    this.pbos = [];
+    if (this.dispTex) { gl.deleteTexture(this.dispTex); this.dispTex = null; }
+    if (this.dispFb) { gl.deleteFramebuffer(this.dispFb); this.dispFb = null; }
+    gl.deleteTexture(this.fbTex);
+    gl.deleteTexture(this.vigTex);
+    gl.deleteTexture(this.noiseTex);
+    gl.deleteTexture(this.ffTex);
+    gl.deleteFramebuffer(this.fb);
+    gl.deleteFramebuffer(this.readFb);
+    gl.deleteBuffer(this.vbo);
+    gl.deleteVertexArray(this.vao);
+    gl.deleteProgram(this.progLuma);
+    gl.deleteProgram(this.progWarp);
+    // Do NOT call WEBGL_lose_context.loseContext(): under React StrictMode or
+    // toggle/remount onto the same <canvas>, losing the context permanently
+    // breaks subsequent instances on that canvas.
   }
 
   private draw(prog: WebGLProgram, tex: WebGLTexture, u: Record<string, number[]>): void {
@@ -431,9 +475,9 @@ export class LiveStabilizer {
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(gl.getUniformLocation(prog, "t"), 0);
+    gl.uniform1i(this.uniformLoc(prog, "t"), 0);
     for (const [k, v] of Object.entries(u)) {
-      const loc = gl.getUniformLocation(prog, k);
+      const loc = this.uniformLoc(prog, k);
       if (!loc) continue;
       if (v.length === 1) gl.uniform1f(loc, v[0]);
       else if (v.length === 2) gl.uniform2f(loc, v[0], v[1]);
@@ -588,13 +632,13 @@ export class LiveStabilizer {
     gl.useProgram(this.progWarp);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.vigTex);
-    gl.uniform1i(gl.getUniformLocation(this.progWarp, "vig"), 1);
+    gl.uniform1i(this.uniformLoc(this.progWarp, "vig"), 1);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
-    gl.uniform1i(gl.getUniformLocation(this.progWarp, "nz"), 2);
+    gl.uniform1i(this.uniformLoc(this.progWarp, "nz"), 2);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.ffTex);
-    gl.uniform1i(gl.getUniformLocation(this.progWarp, "ffm"), 3);
+    gl.uniform1i(this.uniformLoc(this.progWarp, "ffm"), 3);
     const drec = this.planner.at(this.planner.indexOf(ds));
     const db = this.opts.deband;
     const on = db?.enabled === true;

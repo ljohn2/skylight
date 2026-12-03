@@ -15,7 +15,7 @@ print(int(ImageStat.Stat(Image.open(io.BytesIO(sys.stdin.buffer.read())).convert
 mean() { grim -o "$1" - 2>/dev/null | python3 -c "$MEAN_PY" 2>/dev/null || echo 0; }
 
 until curl -fsS http://localhost:3001/api/tracker/health >/dev/null 2>&1; do sleep 1; done
-until pgrep -f "[S]kylightCeiling" >/dev/null; do sleep 1; done
+until pgrep -f "[.]kiosk-profile" >/dev/null; do sleep 1; done
 sleep 15
 if [ "$(mean HDMI-A-1)" -gt 35 ]; then
   echo "ceiling window not on HDMI-A-1 - moving it there"

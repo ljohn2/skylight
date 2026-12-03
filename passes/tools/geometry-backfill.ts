@@ -75,7 +75,7 @@ function extractOnPi(rows: Row[]): Tracks {
   const passes = rows.map((r) => ({ id: r.id, hex: r.hex, s: r.started_at, e: r.ended_at }));
   const script = readFileSync(resolve(here, "geometry-extract.py"), "utf8").replace(
     "PASSES = []  # @PASSES@",
-    `PASSES = ${JSON.stringify(passes)}`,
+    `PASSES = __import__("json").loads(${JSON.stringify(JSON.stringify(passes))})`,
   );
   const r = spawnSync("ssh", [...PI_SSH, "nice -n 15 python3 -"], { input: script, maxBuffer: 512 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`ssh extraction failed (${r.status}): ${r.stderr?.toString().slice(0, 500)}`);

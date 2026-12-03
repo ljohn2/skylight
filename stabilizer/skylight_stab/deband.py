@@ -101,9 +101,9 @@ class Debander:
 
 @lru_cache(maxsize=1)
 def _load_maps(path: str = FLATFIELD_PATH) -> tuple[np.ndarray, np.ndarray]:
-    z = np.load(path)
-    keys = sorted(z.files, key=lambda k: float(k[1:]))
-    return np.array([float(k[1:]) for k in keys]), np.stack([z[k].astype(np.float32) for k in keys])
+    with np.load(path) as z:
+        keys = sorted(z.files, key=lambda k: float(k[1:]))
+        return np.array([float(k[1:]) for k in keys]), np.stack([z[k].astype(np.float32) for k in keys])
 
 
 class FlatField:

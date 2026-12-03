@@ -26,7 +26,21 @@ export class SimCamera implements CameraDriver {
   private zoomGoal: number | null = null;
   private jogRates = { pan: 0, tilt: 0, zoom: 0 };
   private timer: ReturnType<typeof setInterval> | null = null;
+  private pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   private commands = 0;
+
+  private schedule(fn: () => void): void {
+    const id = setTimeout(() => {
+      this.pendingTimers.delete(id);
+      fn();
+    }, LATENCY_MS);
+    this.pendingTimers.add(id);
+  }
+
+  private clearPending(): void {
+    for (const id of this.pendingTimers) clearTimeout(id);
+    this.pendingTimers.clear();
+  }
 
   constructor(
     private limits: CameraLimits,
@@ -43,23 +57,24 @@ export class SimCamera implements CameraDriver {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.clearPending();
   }
 
   gotoAbsolute(pose: CameraPose): void {
     this.commands++;
     const clamped = clampPose(pose, this.limits, this.units);
-    setTimeout(() => {
+    this.schedule(() => {
       this.jogRates = { pan: 0, tilt: 0, zoom: 0 };
       this.goal = clamped;
-    }, LATENCY_MS);
+    });
   }
 
   jog(pan: number, tilt: number, zoom: number): void {
     this.commands++;
-    setTimeout(() => {
+    this.schedule(() => {
       this.goal = null;
       this.jogRates = { pan, tilt, zoom };
-    }, LATENCY_MS);
+    });
   }
 
   getDitherRipple(): { panDeg: number; tiltDeg: number } {
@@ -68,14 +83,14 @@ export class SimCamera implements CameraDriver {
 
   trackRate(panDps: number, tiltDps: number): void {
     this.commands++;
-    setTimeout(() => {
+    this.schedule(() => {
       this.goal = null;
       this.jogRates = {
         pan: panDps / this.limits.panSpeedMaxDps,
         tilt: tiltDps / this.limits.tiltSpeedMaxDps,
         zoom: this.jogRates.zoom,
       };
-    }, LATENCY_MS);
+    });
   }
 
   setZoom(zoomUnits: number): void {
@@ -95,6 +110,7 @@ export class SimCamera implements CameraDriver {
 
   stopMotion(): void {
     this.commands++;
+    this.clearPending();
     this.goal = null;
     this.jogRates = { pan: 0, tilt: 0, zoom: 0 };
   }

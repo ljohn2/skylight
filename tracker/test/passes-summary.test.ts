@@ -277,4 +277,10 @@ describe("passId", () => {
   it("is <UTC basic ISO seconds>-<lowercase hex>", () => {
     expect(passId(Date.UTC(2026, 9, 10, 23, 54, 5, 123), "A622BC")).toBe("20261010T235405Z-a622bc");
   });
+  it("strips path traversal characters from hex", () => {
+    const id = passId(Date.UTC(2026, 9, 10, 23, 54, 5, 123), "../../etc/passwd");
+    expect(id).not.toContain("/");
+    expect(id).not.toContain("..");
+    expect(id).toMatch(/^20261010T235405Z-[0-9a-f~]+$/);
+  });
 });

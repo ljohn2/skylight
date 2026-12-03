@@ -24,6 +24,8 @@ echo "==> rsync $REPO/ -> $PI_USER@$PI_HOST:$PI_APPDIR/"
 rsync -az --delete \
   --exclude node_modules --exclude dist --exclude .git \
   --exclude 'server/data' --exclude data \
+  --exclude 'tracker/models' \
+  --exclude 'stream/.env*' --exclude '.ingest-key' --exclude '.dev.vars' \
   -e "$SSH" "$REPO/" "$PI_USER@$PI_HOST:$PI_APPDIR/"
 
 echo "==> install + build + restart on the Pi"

@@ -1,5 +1,5 @@
 # Skylight archive stabilizer (dev box only, never the Pi). See stabilizer/README.md.
-#   install:  ln -sf ~/plane-tracker/stabilizer/systemd/skylight-stabilizer.service ~/.config/systemd/user/
+#   install:  ln -sf ~/skylight/stabilizer/systemd/skylight-stabilizer.service ~/.config/systemd/user/
 #             systemctl --user daemon-reload && systemctl --user enable --now skylight-stabilizer
 [Unit]
 Description=Skylight pass archive stabilizer (clip.stab.mp4 for every pass)
@@ -7,7 +7,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/plane-tracker/stabilizer
+WorkingDirectory=%h/skylight/stabilizer
 ExecStart=/usr/bin/python3 -u -m skylight_stab run --jobs 2 --threads 2
 Restart=on-failure
 RestartSec=60

@@ -16,7 +16,7 @@ import { Hub } from "./hub.js";
 import { TleStore } from "./tle.js";
 import { SatCatStore } from "./satcat.js";
 import { resolveLocation } from "./geocode.js";
-import { buildHostMatcher, originHostname } from "./allowed-hosts.js";
+import { buildHostMatcher, isOriginAllowed } from "./allowed-hosts.js";
 import { SfoGroundPoller } from "./sfo-ground.js";
 import { lookupAirport, lookupCity } from "./airports.js";
 import { lookupAirlineByCallsign } from "./airlines.js";
@@ -25,17 +25,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = resolve(__dirname, "../data");
 const WEB_DIST = resolve(__dirname, "../../web/dist");
 
-const PORT = Number(process.env.PORT ?? 3000);
+function parsePositiveNum(raw: string | undefined, fallback: number, min = 1): number {
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min ? n : fallback;
+}
+
+const PORT = parsePositiveNum(process.env.PORT, 3000, 1);
 const HOST = process.env.HOST ?? "0.0.0.0";
-const SOURCE = (process.env.DATA_SOURCE as DataSource) ?? "radio";
+const SOURCE: DataSource = process.env.DATA_SOURCE === "api" ? "api" : "radio";
 const RADIO_URL =
   process.env.AIRCRAFT_JSON_URL ?? "http://localhost:8080/data/aircraft.json";
 const API_URL = process.env.API_URL ?? DEFAULT_CONFIG.apiUrl;
-const POLL_MS = Number(process.env.POLL_MS ?? 1000);
-const ROUTE_CACHE_HOURS = Number(process.env.ROUTE_CACHE_HOURS ?? 12);
+const POLL_MS = parsePositiveNum(process.env.POLL_MS, 1000, 100);
+const ROUTE_CACHE_HOURS = parsePositiveNum(process.env.ROUTE_CACHE_HOURS, 12, 0.1);
 // When on radio, also poll the API and merge (keeps landing aircraft alive).
 const SUPPLEMENT_API = (process.env.SUPPLEMENT_API ?? "1") !== "0";
-const API_POLL_MS = Number(process.env.API_POLL_MS ?? 4000);
+const API_POLL_MS = parsePositiveNum(process.env.API_POLL_MS, 4000, 1000);
 // Nominatim asks for a descriptive User-Agent identifying the application.
 const GEOCODE_UA =
   process.env.GEOCODE_USER_AGENT ??
@@ -106,7 +112,25 @@ async function main(): Promise<void> {
     next();
   });
 
-  app.use(express.json());
+  // CSRF gate for state-mutating HTTP requests: block cross-origin browser
+  // POST/PUT/PATCH/DELETE (e.g. a public webpage posting to localhost:3000/api/config/reset).
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+      const origin = req.headers.origin;
+      const sfs = req.headers["sec-fetch-site"];
+      const secFetchSite = typeof sfs === "string" ? sfs : undefined;
+      if (!isOriginAllowed(origin, hostMatcher, secFetchSite)) {
+        res
+          .status(403)
+          .type("text/plain")
+          .send("Forbidden: cross-origin state mutation blocked.\n");
+        return;
+      }
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "256kb" }));
 
   const server = createServer(app);
   const hub = new Hub(server, {
@@ -114,13 +138,8 @@ async function main(): Promise<void> {
     getSnapshot: () => poller.getSnapshot(),
     getStatus: () => poller.getStatus(),
     getSfoGround: () => sfoGround.getSnapshot(),
-    isOriginAllowed: (origin) => {
-      // No Origin header: not a browser (curl/scripts). Allow — the WS
-      // hijack risk is browser-only.
-      if (!origin) return true;
-      const host = originHostname(origin);
-      return host !== null && hostMatcher.test(host);
-    },
+    isHostAllowed: (host) => hostMatcher.test(host),
+    isOriginAllowed: (origin) => isOriginAllowed(origin, hostMatcher),
   });
 
   // Everything that calls the aggregator shares its rate limit, so it shares
@@ -151,6 +170,9 @@ async function main(): Promise<void> {
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
   app.get("/api/config", (_req, res) => res.json(store.get()));
   app.post("/api/config", (req, res) => {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "config patch must be a JSON object" });
+    }
     try {
       res.json(store.patch(req.body));
     } catch (err) {
@@ -163,8 +185,20 @@ async function main(): Promise<void> {
   app.post("/api/config/reset", (_req, res) => res.json(store.reset()));
   app.get("/api/aircraft", (_req, res) => res.json(poller.getSnapshot()));
   app.get("/api/status", (_req, res) => res.json(poller.getStatus()));
-  app.get("/api/tle", async (_req, res) => res.json(await tleStore.get()));
-  app.get("/api/satcat", async (_req, res) => res.json(await satCatStore.get()));
+  app.get("/api/tle", async (_req, res) => {
+    try {
+      res.json(await tleStore.get());
+    } catch {
+      res.status(502).json({ error: "TLE fetch failed" });
+    }
+  });
+  app.get("/api/satcat", async (_req, res) => {
+    try {
+      res.json(await satCatStore.get());
+    } catch {
+      res.status(502).json({ error: "SATCAT fetch failed" });
+    }
+  });
   // Resolve a 3-letter airport code to its city name (for the click-card's
   // route display), a lighter-weight lookup than the full runway geometry.
   app.get("/api/city", async (req, res) => {
@@ -225,15 +259,22 @@ async function main(): Promise<void> {
 
   // --- static web (production build) ---
   if (existsSync(WEB_DIST)) {
-    app.use(express.static(WEB_DIST));
-    app.get("/control", (_req, res) => {
+    const sendHtml = (file: string) => (_req: express.Request, res: express.Response) => {
       res.setHeader("Cache-Control", "no-store");
-      res.sendFile(resolve(WEB_DIST, "control.html"));
-    });
-    app.get("/", (_req, res) => {
-      res.setHeader("Cache-Control", "no-store");
-      res.sendFile(resolve(WEB_DIST, "index.html"));
-    });
+      res.sendFile(resolve(WEB_DIST, file));
+    };
+    app.get("/", sendHtml("index.html"));
+    app.get("/control", sendHtml("control.html"));
+    app.use(
+      express.static(WEB_DIST, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-store");
+          }
+        },
+      }),
+    );
   } else {
     app.get("/", (_req, res) =>
       res
@@ -245,6 +286,7 @@ async function main(): Promise<void> {
   poller.start();
   sfoGround.start();
 
+  let stopTelemetry: () => void = () => {};
   server.listen(PORT, HOST, () => {
     console.log(`[server] listening on http://${HOST}:${PORT}`);
     // Report the URL actually in force — a persisted control-panel value beats
@@ -255,7 +297,7 @@ async function main(): Promise<void> {
     );
     console.log(`[server] control panel: http://<this-host>:${PORT}/control`);
     console.log(`[server] host allowlist: ${hostMatcher.describe()}`);
-    startTelemetry({
+    stopTelemetry = startTelemetry({
       store,
       source: SOURCE,
       url: process.env.TELEMETRY_URL,
@@ -263,6 +305,26 @@ async function main(): Promise<void> {
       packageVersion: process.env.npm_package_version,
     });
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] ${signal} — flushing state and shutting down`);
+    stopTelemetry();
+    poller.stop();
+    sfoGround.stop();
+    tleStore.stop();
+    satCatStore.stop();
+    enricher.stop();
+    hub.close();
+    server.close();
+    const flushed = Promise.allSettled([store.flush(), enricher.flush()]);
+    const bound = new Promise<void>((r) => setTimeout(r, 3000));
+    void Promise.race([flushed, bound]).then(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
 main().catch((err) => {

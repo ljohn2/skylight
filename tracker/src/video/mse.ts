@@ -53,6 +53,7 @@ export class Mp4Stream {
   private stopped = true;
   private lastError: string | undefined;
   private lastDataAt = 0;
+  private spawnedAt = 0;
   private generation = 0;
 
   constructor(private url: string) {}
@@ -68,7 +69,7 @@ export class Mp4Stream {
 
   /** Init the WS endpoint (upgrades arrive via handleUpgrade from index). */
   attach(): void {
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.wss.on("connection", (ws) => {
       const client: Client = { ws, awaitingFragment: true };
       this.clients.add(client);
@@ -85,18 +86,29 @@ export class Mp4Stream {
     );
   }
 
+  private scheduleRestart(ms: number): void {
+    if (this.stopped) return;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      this.spawnProc();
+    }, ms);
+  }
+
   start(): void {
     this.stopped = false;
     this.spawnProc();
     if (!this.watchdog) {
       this.watchdog = setInterval(() => {
         if (this.stopped || !this.proc) return;
-        if (this.lastDataAt && Date.now() - this.lastDataAt > STALL_MS) {
+        const ref = this.lastDataAt || this.spawnedAt;
+        if (ref && Date.now() - ref > STALL_MS) {
           console.error("[mse] stream stalled — restarting ffmpeg");
           this.lastError = "stream stalled; reconnecting";
           this.lastDataAt = 0;
+          this.spawnedAt = 0;
           this.kill();
-          this.restartTimer = setTimeout(() => this.spawnProc(), 1000);
+          this.scheduleRestart(1000);
         }
       }, 2000);
     }
@@ -104,10 +116,17 @@ export class Mp4Stream {
 
   stop(): void {
     this.stopped = true;
-    if (this.restartTimer) clearTimeout(this.restartTimer);
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     this.kill();
+    for (const c of this.clients) {
+      try { c.ws.close(); } catch { /* ignore */ }
+    }
+    this.clients.clear();
   }
 
   status(): { running: boolean; gen: number; error?: string } {
@@ -163,13 +182,24 @@ export class Mp4Stream {
     ];
     const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     this.proc = proc;
+    this.spawnedAt = Date.now();
+    this.lastDataAt = 0;
     this.lastError = undefined;
     console.log(`[mse] ffmpeg -c copy <- ${this.url}`);
 
-    proc.stdout!.on("data", (chunk: Buffer) => this.onData(chunk));
+    proc.stdout!.on("data", (chunk: Buffer) => {
+      if (this.proc === proc) this.onData(chunk);
+    });
     let stderrTail = "";
     proc.stderr!.on("data", (c: Buffer) => {
       stderrTail = (stderrTail + c.toString()).slice(-400);
+    });
+    proc.on("error", (err) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.lastError = `ffmpeg spawn failed: ${err.message}`;
+      console.error(`[mse] ${this.lastError}`);
+      this.scheduleRestart(5000);
     });
     proc.on("exit", (code) => {
       // A killed/superseded process must not clobber its replacement or
@@ -179,7 +209,7 @@ export class Mp4Stream {
       if (this.stopped) return;
       this.lastError = `ffmpeg exited (${code}): ${stderrTail.trim().split("\n").pop() ?? ""}`;
       console.error(`[mse] ${this.lastError}`);
-      this.restartTimer = setTimeout(() => this.spawnProc(), 3000);
+      this.scheduleRestart(3000);
     });
   }
 

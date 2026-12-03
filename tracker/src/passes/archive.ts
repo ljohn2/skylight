@@ -8,7 +8,7 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   hfovFromZoomUnits,
   horizonMinEl,
@@ -92,8 +92,9 @@ class PassSession {
   constructor(
     readonly hex: string,
     readonly startedAt: number,
+    id?: string,
   ) {
-    this.id = passId(startedAt, hex);
+    this.id = id ?? passId(startedAt, hex);
     this.lastPredictedAt = startedAt;
   }
 }
@@ -337,6 +338,16 @@ export class PassArchive {
 
   // --- lifecycle ---
 
+  /** Resolve a pass subdirectory and verify it stays strictly inside `opts.dir`. */
+  private safePassDir(id: string): string {
+    const root = resolve(this.opts.dir);
+    const dir = resolve(root, id);
+    if (!dir.startsWith(root + sep)) {
+      throw new Error(`unsafe pass id: ${id}`);
+    }
+    return dir;
+  }
+
   private beginPass(hex: string, t: number): void {
     if (this.current) return;
     if (this.waiting >= this.maxBacklog) {
@@ -348,10 +359,21 @@ export class PassArchive {
       }
       return;
     }
-    const s = new PassSession(hex, t);
+    // Avoid 1-second passId collisions if the same hex re-acquires within the
+    // same UTC second while the previous pass is still finalizing — keep the
+    // real startedAt for sample/clip timing and only bump the ID's timestamp
+    // so it still satisfies the archive Worker's strict ID_RE.
+    let idAt = t;
+    let id = passId(idAt, hex);
+    while (this.active.has(id) || existsSync(this.safePassDir(id))) {
+      idAt += 1000;
+      id = passId(idAt, hex);
+    }
+    const s = new PassSession(hex, t, id);
+    const dir = this.safePassDir(s.id);
     if (this.opts.source) {
       const lag = this.opts.config().vision.encodeLagMs || 350;
-      s.clip = new PassClipWriter(join(this.opts.dir, s.id), this.opts.source, lag);
+      s.clip = new PassClipWriter(dir, this.opts.source, lag);
       s.clip.start();
     }
     this.current = s;
@@ -373,7 +395,7 @@ export class PassArchive {
   }
 
   private async finalize(s: PassSession, endedAt: number, reason: string): Promise<void> {
-    const dir = join(this.opts.dir, s.id);
+    const dir = this.safePassDir(s.id);
     const durationSec = (endedAt - s.startedAt) / 1000;
     // Nor is a plane that never rose above the skyline: a departure picked at
     // lift-off that turned away while still below the roofline left a clip

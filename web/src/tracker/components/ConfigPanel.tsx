@@ -24,8 +24,11 @@ function Num({
         value={draft ?? String(value)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
-          if (draft !== null && draft !== "" && Number(draft) !== value) {
-            onCommit(Number(draft));
+          if (draft !== null && draft.trim() !== "") {
+            const parsed = Number(draft);
+            if (Number.isFinite(parsed) && parsed !== value) {
+              onCommit(parsed);
+            }
           }
           setDraft(null);
         }}

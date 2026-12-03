@@ -7,7 +7,8 @@
 > **Fork notice:** This repository (`ljohn2/skylight`) is an independent personal fork of
 > [cpaczek/skylight](https://github.com/cpaczek/skylight) by Cameron Paczek. It is **not affiliated with,
 > endorsed by, or maintained by** the original author. The `skylightceiling.com` website, build guide,
-> one-line `curl` installer, and telemetry endpoint belong to the original upstream project.
+> and one-line `curl` installer belong to the original upstream project. Upstream's daily usage telemetry
+> has been removed from this fork.
 
 <p align="center">
   <a href="https://skylightceiling.com/build"><b>🛠️ Original author's non-technical build guide → skylightceiling.com/build</b></a>
@@ -411,19 +412,13 @@ Turn the updater off on a Pi with `sudo systemctl disable --now skylight-update.
 (or install with `AUTO_UPDATE=0`). Manual update: run `./pi-setup/skylight-update.sh`
 (or pull and re-run `./pi-setup/install-on-pi.sh`).
 
-## Privacy and the usage ping
+## Privacy
 
 Skylight only listens to aircraft; it never transmits on the radio. It talks to
-the internet for the free feed (which receives your configured location), map
-search, flight routes, satellite elements and airport data. Once a day it also
-sends an **anonymous usage ping** to `telemetry.skylightceiling.com`: a random
-install id, the version, `radio` or `api`, the CPU architecture and Pi model.
-No location, no IP is stored. It exists so the project knows roughly how many
-ceilings are out there. Turn it off in `/control` → **System** → *Anonymous
-usage ping*, or with `SKYLIGHT_TELEMETRY=0` in the service environment. The
-ping's reply can carry a replacement aggregator URL, adopted only while you are
-still on the shipped default - the remote fix for a free feed closing down. The
-Worker lives in [`telemetry/`](telemetry/).
+the internet only for the optional public ADS-B feed (which receives your configured
+location), map search, flight routes, satellite elements, and airport data. Upstream's
+daily usage ping (`telemetry.skylightceiling.com`) has been removed from this fork —
+no telemetry is sent.
 
 ## Support & Attribution
 

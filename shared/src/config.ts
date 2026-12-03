@@ -381,13 +381,6 @@ export interface Config {
    *  down with it (#66). */
   apiUrl: string;
 
-  // --- usage ping (anonymous, opt-out) ---
-  /** Once a day, tell skylightceiling.com this install is alive: a random id,
-   *  the version, radio|api, CPU arch and Pi model. Never a location. */
-  telemetry: boolean;
-  /** The random id in that ping; generated on first run and kept here. */
-  installId: string;
-
   // --- calibration (tune against a real overhead pass) ---
   /** Rotate the whole field, degrees. */
   rotationDeg: number;
@@ -523,9 +516,6 @@ export const DEFAULT_CONFIG: Config = {
 
   radioUrl: "http://localhost:8080/data/aircraft.json",
   apiUrl: "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}",
-
-  telemetry: true,
-  installId: "",
 
   rotationDeg: 0,
   mirrorX: true,
@@ -747,15 +737,18 @@ export const DEFAULT_CONFIG: Config = {
  * never drop nested keys (palette, showFields, fonts, tracker sections).
  */
 export function mergeConfig(base: Config, patch: Partial<Config>): Config {
-  return {
-    ...base,
-    ...patch,
-    palette: { ...base.palette, ...(patch.palette ?? {}) },
-    fonts: { ...base.fonts, ...(patch.fonts ?? {}) },
-    showFields: { ...base.showFields, ...(patch.showFields ?? {}) },
-    constellations: { ...base.constellations, ...(patch.constellations ?? {}) },
-    tracker: mergeTrackerConfig(base.tracker, patch.tracker ?? {}),
-  };
+  return withoutKeys(
+    {
+      ...base,
+      ...patch,
+      palette: { ...base.palette, ...(patch.palette ?? {}) },
+      fonts: { ...base.fonts, ...(patch.fonts ?? {}) },
+      showFields: { ...base.showFields, ...(patch.showFields ?? {}) },
+      constellations: { ...base.constellations, ...(patch.constellations ?? {}) },
+      tracker: mergeTrackerConfig(base.tracker, patch.tracker ?? {}),
+    },
+    ["telemetry", "installId"],
+  );
 }
 
 /**

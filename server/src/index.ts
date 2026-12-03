@@ -11,7 +11,6 @@ import { DEFAULT_CONFIG, type Config, type DataSource } from "@shared/index.js";
 import { ConfigStore, ConfigValidationError } from "./config-store.js";
 import { RouteEnricher } from "./enrich/routes.js";
 import { AggregatorGate, Poller } from "./datasource.js";
-import { startTelemetry } from "./telemetry.js";
 import { Hub } from "./hub.js";
 import { TleStore } from "./tle.js";
 import { SatCatStore } from "./satcat.js";
@@ -286,7 +285,6 @@ async function main(): Promise<void> {
   poller.start();
   sfoGround.start();
 
-  let stopTelemetry: () => void = () => {};
   server.listen(PORT, HOST, () => {
     console.log(`[server] listening on http://${HOST}:${PORT}`);
     // Report the URL actually in force — a persisted control-panel value beats
@@ -297,13 +295,6 @@ async function main(): Promise<void> {
     );
     console.log(`[server] control panel: http://<this-host>:${PORT}/control`);
     console.log(`[server] host allowlist: ${hostMatcher.describe()}`);
-    stopTelemetry = startTelemetry({
-      store,
-      source: SOURCE,
-      url: process.env.TELEMETRY_URL,
-      enabled: process.env.SKYLIGHT_TELEMETRY !== "0",
-      packageVersion: process.env.npm_package_version,
-    });
   });
 
   let shuttingDown = false;
@@ -311,7 +302,6 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[server] ${signal} — flushing state and shutting down`);
-    stopTelemetry();
     poller.stop();
     sfoGround.stop();
     tleStore.stop();

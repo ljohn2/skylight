@@ -75,6 +75,29 @@ for your location and time. Tune everything from your phone.
 - **Appliance-ready** - boots straight to a full-screen kiosk on a Raspberry Pi 5
   (dual-output: projector + TV dashboard).
 
+### Additional features in this fork
+
+- **Granular text & label sizing** - independent sliders in `/control` for aircraft
+  title and detail lines (reflected live in the Plane detail preview), Focus theme
+  readout, sky labels (stars, planets, satellites), range ring labels, compass
+  cardinals, airport code labels, and the on-screen HUD.
+- **Map-mode range ring labels & line weight** - range rings show distance labels
+  (`mi`/`km`) in map mode (in addition to elevation labels in sky mode), with a
+  configurable line weight slider (`0` hides the ring lines).
+- **Sky & runway scaling** - independent sliders for star glyph size, planet glyph size,
+  constellation line weight, and airport runway glyph scale.
+- **Aggregator quick-switch chips** - one-tap preset buttons (`adsb.fi`, `adsb.lol`,
+  `airplanes.live`) under `/control` → **Source** to switch public ADS-B feeds without
+  retyping URL templates.
+- **Auto-reload on build updates** - HTML entrypoints are served with
+  `Cache-Control: no-store`, open display/control pages automatically reload when a new
+  production bundle is built, and the Pi updater follows `main` and refreshes the kiosk.
+- **24/7 reliability, hardening, & no telemetry** - atomic JSON/CSV persistence with
+  graceful shutdown flushes, WebSocket heartbeats/backpressure and reconnect backoff,
+  reconnect track retention, label alignment/collision fixes, Pi Wayfire/LXDE kiosk and
+  `rtl-sdr-blog` installer fixes, CSRF/IPv6 host-allowlist hardening, and upstream
+  usage-ping telemetry removed.
+
 ## Hardware
 
 | Part | Suggested | Notes |
@@ -269,6 +292,9 @@ fields:
 | `radioUrl` / `apiUrl` | Where aircraft come from - your decoder's `aircraft.json`, and the aggregator used by the `api` source. Both live-editable from the panel's **Source** section (see [Aggregators](#aggregators)). |
 | `rotationDeg` / `mirrorX` | Calibration for the looking-up flip (tune against a real pass). |
 | `theme` | `ambient` · `telemetry` · `focus`. |
+| `aircraftLabelTitlePx` / `aircraftLabelSubPx` / `focusTextSizePx` | Independent font sizes (px) for aircraft label titles, aircraft detail lines, and the Focus theme bottom-left readout. |
+| `skyLabelSizePx` / `rangeRingLabelSizePx` / `compassLabelSizePx` / `airportLabelSizePx` / `hudTextSizePx` | Independent font sizes (px) for sky labels, range ring labels, compass cardinals, airport code labels, and the on-screen HUD. |
+| `rangeRingLineWidth` / `runwaySizeScale` / `starSizeScale` / `planetSizeScale` / `constellationLineWidth` | Line weights (px) for range rings and constellation asterisms, plus glyph size multipliers for runways, stars, and planets. |
 | `showStars` / `showSun` / `showMoon` / `showSatellites` / `showPlanets` | Sky layer toggles. Planets (Venus, Jupiter, Mars, Saturn, Mercury) are drawn at their true positions, sized by brightness and labelled - so the display stays alive even with no traffic. |
 | `skyTimeOffsetMin` | Scrub the sky clock for testing (0 = live). |
 | `showDestArc` / `showRouteDetail` | "Window to elsewhere". |
@@ -288,9 +314,9 @@ geometry - turn off **Airport runways** if you've moved, or replace it in
 ### Aggregators
 
 The `api` source needs a public ADS-B aggregator. They all speak the same readsb JSON,
-so switching is one field - **API URL** in `/control` → Source - and it applies on the
-next poll, no rebuild. `{lat}`, `{lon}` and `{r}` (radius in nautical miles) are filled
-from your current location and range.
+so switching is one tap via the preset chips (or by editing **API URL**) in `/control` →
+Source - and it applies on the next poll, no rebuild. `{lat}`, `{lon}` and `{r}` (radius
+in nautical miles) are filled from your current location and range.
 
 | Provider | URL | Notes |
 |---|---|---|

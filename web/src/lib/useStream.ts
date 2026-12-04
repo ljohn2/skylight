@@ -5,7 +5,7 @@ import { Connection, type StreamState } from "./connection.js";
  * Open a single WS connection for the lifetime of the page and expose its
  * live state plus the connection handle (for sending patches).
  */
-export function useStream(role: "display" | "control"): {
+export function useStream(role: "display" | "control" | "tv"): {
   state: StreamState;
   conn: Connection;
 } {

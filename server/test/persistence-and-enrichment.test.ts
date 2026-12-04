@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { lookupCity } from "../src/airports.js";
 import { ConfigStore } from "../src/config-store.js";
 import { RouteEnricher } from "../src/enrich/routes.js";
 import { SatCatStore } from "../src/satcat.js";
@@ -168,5 +169,22 @@ describe("RouteEnricher and ConfigStore persistence", () => {
     const persisted = JSON.parse(await readFile(satCatPath, "utf8"));
     expect(persisted.entries).toHaveLength(1);
     expect(persisted.entries[0].noradId).toBe("25544");
+  });
+
+  it("caches resolved airport cities across raw CSV idle eviction", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "skylight-airports-"));
+    dirs.push(dir);
+    const csvDir = join(dir, "ourairports");
+    await mkdir(csvDir, { recursive: true });
+    await writeFile(
+      join(csvDir, "airports.csv"),
+      'ident,name,latitude_deg,longitude_deg,municipality,icao_code,iata_code\nKSFO,"San Francisco International",37.62,-122.38,"San Francisco",KSFO,SFO\n',
+      "utf8",
+    );
+
+    expect(await lookupCity("SFO", dir)).toBe("San Francisco");
+    // Even if the on-disk CSV disappears later, the tiny city cache serves SFO directly.
+    await rm(join(csvDir, "airports.csv"));
+    expect(await lookupCity("SFO", dir)).toBe("San Francisco");
   });
 });

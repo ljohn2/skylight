@@ -140,6 +140,10 @@ async function main(): Promise<void> {
     getSnapshot: () => poller.getSnapshot(),
     getStatus: () => poller.getStatus(),
     getSfoGround: () => sfoGround.getSnapshot(),
+    onSfoGroundSubscribersChange: (count) => {
+      if (count > 0) sfoGround.start();
+      else sfoGround.stop();
+    },
     isHostAllowed: (host) => hostMatcher.test(host),
     isOriginAllowed: (origin) => isOriginAllowed(origin, hostMatcher),
   });
@@ -286,7 +290,6 @@ async function main(): Promise<void> {
   }
 
   poller.start();
-  sfoGround.start();
 
   server.listen(PORT, HOST, () => {
     console.log(`[server] listening on http://${HOST}:${PORT}`);

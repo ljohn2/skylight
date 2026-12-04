@@ -19,6 +19,9 @@ export interface HubDeps {
   getStatus: () => SourceStatus;
   /** Latest SFO surface snapshot (null until the first successful poll). */
   getSfoGround?: () => { at: number; aircraft: GroundAircraft[] } | null;
+  /** Called whenever the number of clients subscribed to SFO ground traffic
+   *  changes (so SfoGroundPoller only runs while a TV client is connected). */
+  onSfoGroundSubscribersChange?: (count: number) => void;
   /** Browser Origin check — defends against cross-site WebSocket hijack.
    *  Receives the raw Origin header value (undefined for non-browser clients). */
   isOriginAllowed?: (origin: string | undefined) => boolean;
@@ -32,6 +35,7 @@ const HEARTBEAT_MS = 30_000;
 export class Hub {
   private wss: WebSocketServer;
   private clients = new Set<WebSocket>();
+  private sfoGroundClients = new Set<WebSocket>();
   private alive = new WeakSet<WebSocket>();
   private heartbeat: ReturnType<typeof setInterval>;
 
@@ -61,7 +65,7 @@ export class Hub {
       for (const ws of this.clients) {
         if (!this.alive.has(ws)) {
           ws.terminate();
-          this.clients.delete(ws);
+          this.removeClient(ws);
           continue;
         }
         this.alive.delete(ws);
@@ -69,7 +73,7 @@ export class Hub {
           ws.ping();
         } catch {
           ws.terminate();
-          this.clients.delete(ws);
+          this.removeClient(ws);
         }
       }
     }, HEARTBEAT_MS);
@@ -85,7 +89,18 @@ export class Hub {
       try { ws.close(); } catch { /* ignore */ }
     }
     this.clients.clear();
+    if (this.sfoGroundClients.size > 0) {
+      this.sfoGroundClients.clear();
+      this.deps.onSfoGroundSubscribersChange?.(0);
+    }
     this.wss.close();
+  }
+
+  private removeClient(ws: WebSocket): void {
+    this.clients.delete(ws);
+    if (this.sfoGroundClients.delete(ws)) {
+      this.deps.onSfoGroundSubscribersChange?.(this.sfoGroundClients.size);
+    }
   }
 
   private onConnect(ws: WebSocket): void {
@@ -98,14 +113,10 @@ export class Hub {
     const snap = this.deps.getSnapshot();
     this.send(ws, { type: "aircraft", now: snap.now, aircraft: snap.aircraft });
     this.send(ws, { type: "status", status: this.deps.getStatus() });
-    const ground = this.deps.getSfoGround?.();
-    if (ground) {
-      this.send(ws, { type: "sfoGround", at: ground.at, aircraft: ground.aircraft });
-    }
 
     ws.on("message", (raw) => this.onMessage(ws, raw.toString()));
-    ws.on("close", () => this.clients.delete(ws));
-    ws.on("error", () => this.clients.delete(ws));
+    ws.on("close", () => this.removeClient(ws));
+    ws.on("error", () => this.removeClient(ws));
   }
 
   private onMessage(ws: WebSocket, raw: string): void {
@@ -130,6 +141,17 @@ export class Hub {
         this.deps.store.reset();
         break;
       case "hello":
+        if (msg.role === "tv") {
+          const added = !this.sfoGroundClients.has(ws);
+          this.sfoGroundClients.add(ws);
+          if (added) {
+            this.deps.onSfoGroundSubscribersChange?.(this.sfoGroundClients.size);
+          }
+          const ground = this.deps.getSfoGround?.();
+          if (ground) {
+            this.send(ws, { type: "sfoGround", at: ground.at, aircraft: ground.aircraft });
+          }
+        }
         break;
     }
   }
@@ -141,7 +163,8 @@ export class Hub {
     this.broadcast({ type: "status", status });
   }
   broadcastSfoGround(at: number, aircraft: GroundAircraft[]): void {
-    this.broadcast({ type: "sfoGround", at, aircraft });
+    if (this.sfoGroundClients.size === 0) return;
+    this.broadcast({ type: "sfoGround", at, aircraft }, this.sfoGroundClients);
   }
   broadcastConfig(config: Config): void {
     this.broadcast({ type: "config", config });
@@ -159,9 +182,9 @@ export class Hub {
     }
   }
 
-  private broadcast(msg: ServerMessage): void {
+  private broadcast(msg: ServerMessage, targets: Iterable<WebSocket> = this.clients): void {
     const data = JSON.stringify(msg);
-    for (const ws of this.clients) {
+    for (const ws of targets) {
       if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < MAX_BUFFERED_BYTES) {
         ws.send(data);
       }

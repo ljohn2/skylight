@@ -52,4 +52,53 @@ describe("AggregatorGate and Hub resilience", () => {
     hub.close();
     await new Promise<void>((r) => server.close(() => r()));
   });
+
+  it("tracks TV subscribers lazily and only sends sfoGround updates to TV clients", async () => {
+    const server = createServer();
+    const store = new ConfigStore("/nonexistent/config.json");
+    const counts: number[] = [];
+    const hub = new Hub(server, {
+      store,
+      getSnapshot: () => ({ now: Date.now(), aircraft: [] }),
+      getStatus: () => ({ source: "api", ok: true, count: 0, lastOk: Date.now() }),
+      getSfoGround: () => ({ at: 123, aircraft: [{ hex: "abc123", lat: 37.62, lon: -122.38 }] }),
+      onSfoGroundSubscribersChange: (n) => counts.push(n),
+    });
+
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+
+    const displayMsgs: string[] = [];
+    const tvMsgs: string[] = [];
+    const displayWs = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const tvWs = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    displayWs.on("message", (d) => displayMsgs.push(d.toString()));
+    tvWs.on("message", (d) => tvMsgs.push(d.toString()));
+    await Promise.all([
+      new Promise<void>((r) => displayWs.once("open", () => r())),
+      new Promise<void>((r) => tvWs.once("open", () => r())),
+    ]);
+
+    displayWs.send(JSON.stringify({ type: "hello", role: "display" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(counts).toEqual([]);
+
+    tvWs.send(JSON.stringify({ type: "hello", role: "tv" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(counts).toEqual([1]);
+
+    hub.broadcastSfoGround(456, [{ hex: "def456", lat: 37.62, lon: -122.38 }]);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(displayMsgs.some((m) => m.includes('"sfoGround"'))).toBe(false);
+    expect(tvMsgs.filter((m) => m.includes('"sfoGround"')).length).toBe(2);
+
+    tvWs.close();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(counts).toEqual([1, 0]);
+
+    displayWs.close();
+    hub.close();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
 });

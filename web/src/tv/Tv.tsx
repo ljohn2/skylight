@@ -143,7 +143,7 @@ function bracketPath(cx: number, cy: number, w: number, h: number): string {
 
 export function Tv() {
   const { stream } = useTracker();
-  const { state: serverState } = useStream("display");
+  const { state: serverState } = useStream("tv");
   const { state: liveState, config } = stream;
   // Primary: H.264 passthrough via MediaSource (native quality, 30 fps).
   // Fallback: the MJPEG stream, when MSE is unsupported or keeps failing.

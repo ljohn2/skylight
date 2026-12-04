@@ -52,7 +52,7 @@ export class Connection {
     sfoGround: null,
   };
 
-  constructor(private role: "display" | "control") {}
+  constructor(private role: "display" | "control" | "tv") {}
 
   connect(): void {
     this.closed = false;

@@ -38,7 +38,7 @@ export type ServerMessage =
 
 /** Client -> server. */
 export type ClientMessage =
-  | { type: "hello"; role: "display" | "control" }
+  | { type: "hello"; role: "display" | "control" | "tv" }
   | { type: "patchConfig"; patch: Partial<Config> }
   | { type: "setConfig"; config: Config }
   | { type: "resetConfig" };

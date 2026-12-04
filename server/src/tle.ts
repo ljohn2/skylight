@@ -33,6 +33,7 @@ export class TleStore {
   private ttlMs = 24 * 3600_000;
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing: Promise<void> | null = null;
+  private initialReady: Promise<void> = Promise.resolve();
 
   constructor(
     private cachePath: string,
@@ -49,9 +50,25 @@ export class TleStore {
       /* first run */
     }
     // Refresh on startup (non-blocking) and then on a daily timer.
-    void this.refresh();
+    const first = this.refresh();
+    this.initialReady = this.tles.length > 0 ? Promise.resolve() : first;
     this.timer = setInterval(() => void this.refresh(), 6 * 3600_000);
     this.timer.unref?.();
+  }
+
+  /** Resolves once cached TLEs are available (or the initial fetch finishes). */
+  ready(): Promise<void> {
+    return this.initialReady;
+  }
+
+  /** NORAD catalog IDs currently tracked by this store (~170 visual satellites). */
+  getNoradIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const t of this.tles) {
+      const m = t.line1.match(/^1\s+(\d+)/);
+      if (m) ids.add(m[1]);
+    }
+    return ids;
   }
 
   stop(): void {

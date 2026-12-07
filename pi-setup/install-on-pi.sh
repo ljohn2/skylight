@@ -113,7 +113,9 @@ After=network.target
 ExecStartPre=/bin/mkdir -p /run/dump1090-fa
 ExecStart=/usr/local/bin/dump1090-fa --device-type rtlsdr ${LOCATION_ARGS}--write-json /run/dump1090-fa --write-json-every 0.5 --quiet
 Restart=always
-RestartSec=3
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=120
 [Install]
 WantedBy=multi-user.target
 EOF

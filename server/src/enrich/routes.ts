@@ -34,6 +34,7 @@ interface CacheFile {
 
 const MAX_CACHE_ENTRIES = 10_000;
 const TRANSIENT_RETRY_MS = 5 * 60_000;
+const FLUSH_INTERVAL_MS = 5 * 60_000;
 
 export class RouteEnricher {
   private routes = new Map<string, CacheEntry<RouteInfo>>();
@@ -57,23 +58,39 @@ export class RouteEnricher {
     try {
       const raw = await readFile(this.cachePath, "utf8");
       const parsed = JSON.parse(raw) as Partial<CacheFile>;
+      const now = Date.now();
+      let pruned = 0;
       if (parsed.routes && typeof parsed.routes === "object") {
         for (const [k, v] of Object.entries(parsed.routes)) {
-          if (v && typeof v.at === "number") this.routes.set(k, v);
+          if (!v || typeof v.at !== "number") continue;
+          if (now - v.at >= this.ttlMs) {
+            pruned++;
+            continue;
+          }
+          this.routes.set(k, v);
         }
       }
       if (parsed.aircraft && typeof parsed.aircraft === "object") {
         for (const [k, v] of Object.entries(parsed.aircraft)) {
-          if (v && typeof v.at === "number") this.aircraft.set(k, v);
+          if (!v || typeof v.at !== "number") continue;
+          if (now - v.at >= this.ttlMs) {
+            pruned++;
+            continue;
+          }
+          this.aircraft.set(k, v);
         }
       }
+      const beforeCap = this.routes.size + this.aircraft.size;
       this.evictOldest(this.routes);
       this.evictOldest(this.aircraft);
+      if (pruned > 0 || this.routes.size + this.aircraft.size < beforeCap) {
+        this.dirty = true;
+      }
     } catch {
       // first run, no cache yet
     }
-    // Persist periodically rather than on every write.
-    this.flushTimer = setInterval(() => void this.flush(), 15_000);
+    // Persist periodically rather than on every write (and flush on shutdown).
+    this.flushTimer = setInterval(() => void this.flush(), FLUSH_INTERVAL_MS);
     this.flushTimer.unref?.();
   }
 
@@ -82,6 +99,17 @@ export class RouteEnricher {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
     }
+  }
+
+  private pruneExpired<T>(map: Map<string, CacheEntry<T>>, now: number): number {
+    let removed = 0;
+    for (const [k, v] of map) {
+      if (now - v.at >= this.ttlMs) {
+        map.delete(k);
+        removed++;
+      }
+    }
+    return removed;
   }
 
   private evictOldest<T>(map: Map<string, CacheEntry<T>>): void {
@@ -233,6 +261,12 @@ export class RouteEnricher {
       try {
         while (this.dirty) {
           this.dirty = false;
+          const now = Date.now();
+          this.pruneExpired(this.routes, now);
+          this.pruneExpired(this.aircraft, now);
+          for (const [k, until] of this.retryAfter) {
+            if (now >= until) this.retryAfter.delete(k);
+          }
           const payload = JSON.stringify({
             routes: Object.fromEntries(this.routes),
             aircraft: Object.fromEntries(this.aircraft),

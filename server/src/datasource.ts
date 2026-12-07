@@ -218,25 +218,198 @@ export interface PollerOptions {
   onStatus: (status: SourceStatus) => void;
 }
 
+/** Per-hex tracking for smooth, monotonic radio <-> API handoff. */
+export interface SourceTrackState {
+  source: DataSource;
+  /** Last emitted positioned fix (used to hold smoothly across stale handoffs). */
+  lastPosAc?: Aircraft;
+  /** Observation timestamp (ms epoch) of `lastPosAc`. */
+  lastPosTimeMs: number;
+  /** Wall-clock ms when `lastPosAc` was first emitted. */
+  lastPosEmitAt: number;
+  lastSeenAt: number;
+}
+
+/** Return a shallow copy of `ac` with `seen`/`seenPos` aged to `now`. */
+function ageRecord(ac: Aircraft, now: number): Aircraft {
+  const deltaSec = ac.ts != null ? Math.max(0, (now - ac.ts) / 1000) : 0;
+  const hasPos = ac.lat != null && ac.lon != null;
+  return {
+    ...ac,
+    seen: ac.seen != null ? ac.seen + deltaSec : deltaSec,
+    seenPos:
+      ac.seenPos != null
+        ? ac.seenPos + deltaSec
+        : hasPos
+          ? (ac.seen ?? 0) + deltaSec
+          : undefined,
+    ts: now,
+  };
+}
+
+/** Effective position age in seconds, or Infinity if the record lacks lat/lon. */
+function posAgeSec(ac: Aircraft): number {
+  if (ac.lat == null || ac.lon == null) return Infinity;
+  return Math.max(0, ac.seenPos ?? ac.seen ?? 0);
+}
+
+/**
+ * True when `next` sits materially behind `prev` along `prev`'s ground track
+ * for a moving aircraft. Catches backward cross-source jumps caused by
+ * upstream aggregator pipeline latency (~1-2s) that makes an older position
+ * carry a numerically newer `seenPos` timestamp.
+ */
+function isBackwardAlongTrack(prev: Aircraft, next: Aircraft): boolean {
+  if (
+    prev.lat == null ||
+    prev.lon == null ||
+    next.lat == null ||
+    next.lon == null ||
+    prev.track == null ||
+    prev.gs == null ||
+    prev.gs < 25
+  ) {
+    return false;
+  }
+  const dNorthM = (next.lat - prev.lat) * 111_320;
+  const dEastM =
+    (next.lon - prev.lon) * 111_320 * Math.cos((prev.lat * Math.PI) / 180);
+  const distM = Math.hypot(dEastM, dNorthM);
+  if (distM < 15) return false;
+  const rad = (prev.track * Math.PI) / 180;
+  const alongM = dEastM * Math.sin(rad) + dNorthM * Math.cos(rad);
+  return alongM < -15 && alongM / distM < -0.5;
+}
+
 /**
  * Merge a primary (radio) list with a secondary (API) list by hex, preferring
- * whichever fix is fresher. Radio is biased a couple seconds so it wins while
- * it's tracking; the API takes over only once the radio fix goes stale.
+ * whichever position fix is fresher while avoiding backward jumps and rapid
+ * radio <-> API ping-pong when local reception fades:
+ *  - Ages cached API records by `(now - ac.ts)` before comparing or emitting.
+ *  - Compares position age (`seenPos ?? seen`) and never lets a position-less
+ *    radio record displace a positioned API fix.
+ *  - Applies per-hex source hysteresis so a flaky signal doesn't flap every tick.
+ *  - Holds the previous positioned fix briefly (up to 5s) on cross-source handoff
+ *    if the incoming source's cached fix is older in observation time, letting
+ *    the display dead-reckon forward until a newer fix arrives.
  */
-function mergeSources(radio: Aircraft[], api: Aircraft[]): Aircraft[] {
-  const byHex = new Map<string, Aircraft>();
-  for (const a of api) byHex.set(a.hex, a);
-  for (const r of radio) {
-    const existing = byHex.get(r.hex);
-    if (!existing) {
-      byHex.set(r.hex, r);
-      continue;
+export function mergeSources(
+  radio: Aircraft[],
+  api: Aircraft[],
+  now = Date.now(),
+  sourceState?: Map<string, SourceTrackState>,
+): Aircraft[] {
+  const radioByHex = new Map<string, Aircraft>();
+  for (const r of radio) radioByHex.set(r.hex, ageRecord(r, now));
+  const apiByHex = new Map<string, Aircraft>();
+  for (const a of api) apiByHex.set(a.hex, ageRecord(a, now));
+
+  const allHexes = new Set<string>([...apiByHex.keys(), ...radioByHex.keys()]);
+  const out: Aircraft[] = [];
+
+  for (const hex of allHexes) {
+    const r = radioByHex.get(hex);
+    const a = apiByHex.get(hex);
+    const rAge = r ? posAgeSec(r) : Infinity;
+    const aAge = a ? posAgeSec(a) : Infinity;
+    const prev = sourceState?.get(hex);
+
+    let chosen: Aircraft;
+    let chosenSource: DataSource;
+    let chosenPosAge: number;
+
+    if (r && a) {
+      if (rAge === Infinity && aAge < Infinity) {
+        chosen = a;
+        chosenSource = "api";
+        chosenPosAge = aAge;
+      } else if (aAge === Infinity && rAge < Infinity) {
+        chosen = r;
+        chosenSource = "radio";
+        chosenPosAge = rAge;
+      } else if (rAge === Infinity && aAge === Infinity) {
+        chosen = r;
+        chosenSource = "radio";
+        chosenPosAge = Infinity;
+      } else if (prev?.source === "api") {
+        // Hysteresis: once handed off to API, require a genuinely fresh radio
+        // position before switching back to prevent flickering on edge reception.
+        const radioRecovered = rAge < 2.5 && rAge <= aAge + 1.0;
+        chosen = radioRecovered ? r : a;
+        chosenSource = radioRecovered ? "radio" : "api";
+        chosenPosAge = radioRecovered ? rAge : aAge;
+      } else {
+        // Prefer local radio while fresh (2.5s bias, <6s stale ceiling).
+        const keepRadio = rAge < 6 && rAge <= aAge + 2.5;
+        chosen = keepRadio ? r : a;
+        chosenSource = keepRadio ? "radio" : "api";
+        chosenPosAge = keepRadio ? rAge : aAge;
+      }
+    } else if (r) {
+      chosen = r;
+      chosenSource = "radio";
+      chosenPosAge = rAge;
+    } else {
+      chosen = a!;
+      chosenSource = "api";
+      chosenPosAge = aAge;
     }
-    const rSeen = (r.seen ?? 0) - 2; // bias toward the local radio
-    const aSeen = existing.seen ?? 999;
-    byHex.set(r.hex, rSeen <= aSeen ? r : existing);
+
+    // Backfill static identity fields from the other source so callsign/type
+    // labels don't flicker when radio hasn't decoded an ident frame yet.
+    const other = chosen === r ? a : r;
+    if (other) {
+      chosen = {
+        ...chosen,
+        flight: chosen.flight || other.flight,
+        registration: chosen.registration || other.registration,
+        typeCode: chosen.typeCode || other.typeCode,
+        category: chosen.category || other.category,
+        squawk: chosen.squawk || other.squawk,
+      };
+    }
+
+    if (sourceState) {
+      const candPosTimeMs = chosenPosAge < Infinity ? now - chosenPosAge * 1000 : -Infinity;
+      // On a cross-source switch, never jump backwards to an older cached fix
+      // (either by observation timestamp OR along-track geometry when upstream
+      // aggregator pipeline delay makes an older fix look newer): hold the
+      // last emitted position briefly so clients dead-reckon smoothly forward.
+      if (
+        prev?.lastPosAc &&
+        chosenSource !== prev.source &&
+        now - prev.lastPosEmitAt < 5_000 &&
+        (candPosTimeMs < prev.lastPosTimeMs - 300 ||
+          isBackwardAlongTrack(prev.lastPosAc, chosen))
+      ) {
+        const held = ageRecord(prev.lastPosAc, now);
+        prev.lastSeenAt = now;
+        out.push(held);
+        continue;
+      }
+
+      if (chosenPosAge < Infinity) {
+        const isSameFix =
+          prev?.lastPosAc &&
+          prev.source === chosenSource &&
+          prev.lastPosAc.lat === chosen.lat &&
+          prev.lastPosAc.lon === chosen.lon &&
+          prev.lastPosAc.altBaro === chosen.altBaro;
+        sourceState.set(hex, {
+          source: chosenSource,
+          lastPosAc: chosen,
+          lastPosTimeMs: isSameFix ? prev.lastPosTimeMs : candPosTimeMs,
+          lastPosEmitAt: isSameFix ? prev.lastPosEmitAt : now,
+          lastSeenAt: now,
+        });
+      } else if (prev) {
+        prev.lastSeenAt = now;
+      }
+    }
+
+    out.push(chosen);
   }
-  return [...byHex.values()];
+  return out;
 }
 
 /** Enrichment we've resolved for an aircraft, kept sticky for its session. */
@@ -266,6 +439,8 @@ export class Poller {
   private lastApiOkAt: number | null = null;
   /** hex -> last good enrichment, so resolved routes never flicker back to "—". */
   private sticky = new Map<string, StickyEnrichment>();
+  /** hex -> per-aircraft source handoff state (hysteresis + monotonic fix guard). */
+  private sourceState = new Map<string, SourceTrackState>();
   /** hex -> a route the geometry contradicted, for this callsign. Once caught
    *  (e.g. climbing out of SFO), it stays dropped after the plane levels off
    *  and the check can no longer tell. Keeps what the geometry did prove. */
@@ -511,7 +686,7 @@ export class Poller {
       // In radio mode with API supplement enabled, gracefully fall back to the
       // public API snapshot whenever the local radio is unplugged or offline.
       if (supplement && apiFresh) {
-        const fallback = this.lastApi.map((ac) => ({ ...ac }));
+        const fallback = mergeSources([], this.lastApi, now, this.sourceState);
         for (const ac of fallback) this.enrich(ac, now);
         this.last = fallback;
         this.pruneSticky(now);
@@ -543,7 +718,9 @@ export class Poller {
     }
 
     const freshApiList = supplement && apiFresh ? this.lastApi : [];
-    const merged = supplement ? mergeSources(primary, freshApiList) : primary;
+    const merged = supplement
+      ? mergeSources(primary, freshApiList, now, this.sourceState)
+      : primary;
     for (const ac of merged) this.enrich(ac, now);
     this.last = merged;
     this.pruneSticky(now);
@@ -659,6 +836,9 @@ export class Poller {
     }
     for (const [hex, r] of this.rejectedRoutes) {
       if (now - r.lastSeen > 600_000) this.rejectedRoutes.delete(hex);
+    }
+    for (const [hex, st] of this.sourceState) {
+      if (now - st.lastSeenAt > 600_000) this.sourceState.delete(hex);
     }
   }
 }

@@ -89,7 +89,7 @@ interface SkyLabelEntry {
 }
 
 interface Sample {
-  t: number; // performance.now() at arrival
+  t: number; // observation time in performance.now() coordinates
   m: Meters;
   altFt: number;
   track?: number;
@@ -106,6 +106,10 @@ interface Track {
   life: number;
   /** Eased on-screen glyph heading (rad), so track updates rotate smoothly. */
   headingSmooth?: number;
+  /** Velocity-feedforward smoothed ground position (m) to absorb cross-source jumps. */
+  smoothM?: Meters;
+  /** Velocity-feedforward smoothed altitude (ft) paired with smoothM. */
+  smoothAltFt?: number;
 }
 
 type ProjOpts = Parameters<typeof project>[1];
@@ -416,15 +420,40 @@ export class Renderer {
       tr.lastSeen = now;
       tr.hasPos = hasPos;
       if (hasPos) {
+        // Place each fix at its actual observation time (now - seenPos) rather
+        // than arrival time so older API fallback fixes don't pull the track
+        // backwards or create artificial velocity spikes.
+        const fixAgeMs = Math.min(15_000, Math.max(0, (ac.seenPos ?? ac.seen ?? 0) * 1000));
+        const fixT = now - fixAgeMs;
         const last = tr.history[tr.history.length - 1];
-        // Dedup identical fixes (source sometimes repeats a position).
+        // Dedup identical fixes and reject out-of-order or backward-along-track
+        // fixes (e.g. aggregator pipeline-lagged or stale multi-feeder handoffs).
+        let isBackwardJump = false;
+        if (
+          last &&
+          fixT - last.t < 6_000 &&
+          last.gs != null &&
+          last.gs >= 25 &&
+          last.track != null
+        ) {
+          const dEast = m.east - last.m.east;
+          const dNorth = m.north - last.m.north;
+          const distM = Math.hypot(dEast, dNorth);
+          if (distM >= 15) {
+            const rad = (last.track * Math.PI) / 180;
+            const alongM = dEast * Math.sin(rad) + dNorth * Math.cos(rad);
+            if (alongM < -15 && alongM / distM < -0.5) isBackwardJump = true;
+          }
+        }
         if (
           !last ||
-          last.m.east !== m.east ||
-          last.m.north !== m.north ||
-          last.altFt !== altFt
+          (!isBackwardJump &&
+            fixT > last.t + 50 &&
+            (last.m.east !== m.east ||
+              last.m.north !== m.north ||
+              last.altFt !== altFt))
         ) {
-          tr.history.push({ t: now, m, altFt, track: ac.track, gs: ac.gs });
+          tr.history.push({ t: fixT, m, altFt, track: ac.track, gs: ac.gs });
         }
         while (tr.history.length > 2 && now - tr.history[0].t > keep) tr.history.shift();
       }
@@ -570,8 +599,41 @@ export class Renderer {
       tr.life += (target - tr.life) * Math.min(1, frameDt * 3.5);
 
       if (!tr.hasPos) continue;
-      const sample = this.sampleAt(tr, tt, cfg);
-      if (!sample) continue;
+      const rawSample = this.sampleAt(tr, tt, cfg);
+      if (!rawSample) continue;
+
+      // Velocity-feedforward position smoothing (driven by cfg.smoothing):
+      // predicts forward along the track between frames so steady flight has
+      // ~0 lag while cross-source radio↔API offsets glide smoothly instead of
+      // snapping or bouncing.
+      let sample: GroundSample = rawSample;
+      if (cfg.smoothing > 0 && tr.smoothM && tr.smoothAltFt != null) {
+        const dt = Math.min(Math.max(frameDt, 0), 0.25);
+        const predM = cfg.interpolate
+          ? deadReckon(tr.smoothM, tr.ac.track, tr.ac.gs, dt)
+          : tr.smoothM;
+        const vr = tr.ac.baroRate ?? 0;
+        const predAlt = cfg.interpolate
+          ? tr.smoothAltFt + (vr / 60) * dt
+          : tr.smoothAltFt;
+        const jumpM = Math.hypot(rawSample.m.east - predM.east, rawSample.m.north - predM.north);
+        if (jumpM < 5_000) {
+          const tau = Math.max(0.04, 2.0 * Math.min(0.95, cfg.smoothing));
+          const k = 1 - Math.exp(-dt / tau);
+          sample = {
+            m: {
+              east: predM.east + (rawSample.m.east - predM.east) * k,
+              north: predM.north + (rawSample.m.north - predM.north) * k,
+            },
+            altFt:
+              Math.abs(rawSample.altFt - predAlt) < 5_000
+                ? predAlt + (rawSample.altFt - predAlt) * k
+                : rawSample.altFt,
+          };
+        }
+      }
+      tr.smoothM = sample.m;
+      tr.smoothAltFt = sample.altFt;
 
       const rangeMi = metersToMiles(rangeMeters(sample.m));
       if (rangeMi > cfg.radiusMiles * 1.08) continue;

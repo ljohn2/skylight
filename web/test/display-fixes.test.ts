@@ -255,4 +255,161 @@ describe("Renderer reconnect hold, background pruning, and label alignment", () 
 
     r.stop();
   });
+
+  it("orders history by observation time (now - seenPos) and ignores stale backward fixes", () => {
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    let clockMs = 20_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+
+    const { canvas } = makeStubCanvas();
+    const cfg = {
+      ...DEFAULT_CONFIG,
+      projectionMode: "flat" as const,
+      smoothing: 0,
+      showStars: false,
+      showPlanets: false,
+      showSatellites: false,
+    };
+    const r = new Renderer(canvas, () => cfg);
+
+    // Fresh radio fix observed at t = 19_900 (eastward flight).
+    r.update([
+      {
+        hex: "f12345",
+        lat: cfg.centerLat,
+        lon: cfg.centerLon + 0.01,
+        altBaro: 10000,
+        gs: 250,
+        track: 90,
+        seenPos: 0.1,
+      },
+    ]);
+    clockMs += 1_000; // clockMs = 21_000
+
+    // Stale API fallback fix arrives with seenPos = 3.0s -> observed at 18_000 (< 19_900).
+    // Must not be pushed into track history or pull the plane backwards.
+    r.update([
+      {
+        hex: "f12345",
+        lat: cfg.centerLat,
+        lon: cfg.centerLon + 0.004,
+        altBaro: 10000,
+        gs: 250,
+        track: 90,
+        seenPos: 3.0,
+      },
+    ]);
+
+    const tracks = (r as unknown as { tracks: Map<string, { history: { t: number }[] }> }).tracks;
+    expect(tracks.get("f12345")?.history.length).toBe(1);
+    expect(tracks.get("f12345")?.history[0].t).toBe(19_900);
+
+    // Next fresh API fix (seenPos = 0.5s -> t = 22_500) appends cleanly.
+    clockMs += 2_000; // clockMs = 23_000
+    r.update([
+      {
+        hex: "f12345",
+        lat: cfg.centerLat,
+        lon: cfg.centerLon + 0.015,
+        altBaro: 10000,
+        gs: 250,
+        track: 90,
+        seenPos: 0.5,
+      },
+    ]);
+    expect(tracks.get("f12345")?.history.length).toBe(2);
+    expect(tracks.get("f12345")?.history[1].t).toBe(22_500);
+
+    // A pipeline-lagged backward jump (numerically newer obsT = 23_800, but 40m
+    // west of last fix while flying east at 250 kt) is also rejected.
+    clockMs += 1_500; // clockMs = 24_500
+    r.update([
+      {
+        hex: "f12345",
+        lat: cfg.centerLat,
+        lon: cfg.centerLon + 0.014,
+        altBaro: 10000,
+        gs: 250,
+        track: 90,
+        seenPos: 0.7,
+      },
+    ]);
+    expect(tracks.get("f12345")?.history.length).toBe(2);
+  });
+
+  it("eases cross-source position jumps across frames when smoothing > 0 and snaps when smoothing = 0", () => {
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    let clockMs = 30_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+
+    const runJump = (smoothing: number) => {
+      clockMs = 30_000;
+      const { canvas } = makeStubCanvas();
+      const cfg = {
+        ...DEFAULT_CONFIG,
+        projectionMode: "flat" as const,
+        radiusMiles: 10,
+        interpolate: false,
+        smoothing,
+        showStars: false,
+        showPlanets: false,
+        showSatellites: false,
+      };
+      const r = new Renderer(canvas, () => cfg);
+      const draw = () => (r as unknown as { draw: () => void }).draw();
+
+      r.update([
+        {
+          hex: "e99999",
+          lat: cfg.centerLat,
+          lon: cfg.centerLon,
+          altBaro: 10000,
+          gs: 0,
+          track: 90,
+          seenPos: 0,
+        },
+      ]);
+      clockMs += 1_500;
+      draw();
+      const xBefore = r.getPickable("e99999")!.x;
+
+      // Introduce a sudden ~400m eastward cross-source offset.
+      r.update([
+        {
+          hex: "e99999",
+          lat: cfg.centerLat,
+          lon: cfg.centerLon + 0.005,
+          altBaro: 10000,
+          gs: 0,
+          track: 90,
+          seenPos: 0,
+        },
+      ]);
+      // Advance past RENDER_DELAY_MS in 50ms frames; sample the first frame after the target shifts.
+      clockMs += 1_200;
+      draw();
+      const xAfterOneFrame = r.getPickable("e99999")!.x;
+      for (let i = 0; i < 60; i++) {
+        clockMs += 50;
+        draw();
+      }
+      const xSettled = r.getPickable("e99999")!.x;
+      return { xBefore, xAfterOneFrame, xSettled };
+    };
+
+    const snapped = runJump(0);
+    const smoothed = runJump(0.3);
+
+    const totalDelta = snapped.xSettled - snapped.xBefore;
+    expect(Math.abs(totalDelta)).toBeGreaterThan(5);
+    // With smoothing=0, the jump completes in 1 frame.
+    expect(snapped.xAfterOneFrame).toBeCloseTo(snapped.xSettled, 2);
+    // With smoothing=0.3, the first frame moves only part of the way in the same
+    // direction and settles smoothly over subsequent frames.
+    const firstStep = smoothed.xAfterOneFrame - smoothed.xBefore;
+    expect(Math.sign(firstStep)).toBe(Math.sign(totalDelta));
+    expect(Math.abs(firstStep)).toBeLessThan(Math.abs(totalDelta) * 0.7);
+    expect(Math.abs(firstStep)).toBeGreaterThan(0);
+    expect(smoothed.xSettled).toBeCloseTo(snapped.xSettled, 0);
+  });
 });

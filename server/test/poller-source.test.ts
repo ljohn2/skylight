@@ -140,4 +140,42 @@ describe("Poller supplement-timer lifecycle (#15)", () => {
     expect(last?.message).toContain("HTTP 404");
     expect(last?.message).toContain("HTTP 403");
   });
+
+  it("deduplicates repeated identical poller errors for an hour and logs recovery", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let shouldFail = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        shouldFail
+          ? { ok: false, status: 503, json: async () => ({}) }
+          : { ok: true, status: 200, json: async () => ({ aircraft: [] }) },
+      ),
+    );
+    try {
+      const poller = new Poller(
+        makeOpts({
+          source: "radio",
+          pollMs: 1000,
+          supplementApi: false,
+        }),
+      );
+      poller.start();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(50 * 60_000 + 1000);
+      expect(errSpy).toHaveBeenCalledTimes(2);
+      expect(String(errSpy.mock.calls[1]?.[0])).toContain("suppressed");
+
+      shouldFail = false;
+      await vi.advanceTimersByTimeAsync(1500);
+      poller.stop();
+      expect(logSpy).toHaveBeenCalledWith("[poller] radio feed recovered");
+    } finally {
+      errSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
 });

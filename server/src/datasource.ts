@@ -262,7 +262,11 @@ export class Poller {
   /** Why the last poll failed per source, formatted for the status line. */
   private lastRadioError: string | null = null;
   private lastApiError: string | null = null;
-  private lastErrorLogAt = 0;
+  /** Per-source error log deduplication (log once on change, remind hourly). */
+  private lastErrorLog: Record<
+    DataSource,
+    { key: string; at: number; suppressed: number } | null
+  > = { radio: null, api: null };
   /** After an HTTP 429, no API requests until this timestamp. */
   private apiBackoffUntil = 0;
   /** The apiUrl that earned the backoff — it doesn't carry over to another. */
@@ -351,6 +355,10 @@ export class Poller {
       }
       if (source === "radio") this.lastRadioError = null;
       else this.lastApiError = null;
+      if (this.lastErrorLog[source]) {
+        console.log(`[poller] ${source} feed recovered`);
+        this.lastErrorLog[source] = null;
+      }
       // Area APIs sometimes return a far wider box than the radius we asked
       // for, so a 3-mile setup ends up showing flights across the country.
       // Trim to the configured radius ourselves (matching the renderer's
@@ -371,9 +379,19 @@ export class Poller {
       const errMsg = `${source} fetch failed: ${reason} (${host})`;
       if (source === "radio") this.lastRadioError = errMsg;
       else this.lastApiError = errMsg;
-      if (now - this.lastErrorLogAt > 30_000) {
-        this.lastErrorLogAt = now;
-        console.error(`[poller] ${source} fetch failed: ${reason} — ${url}`);
+      const logKey = `${reason} — ${url}`;
+      const prev = this.lastErrorLog[source];
+      if (!prev || prev.key !== logKey) {
+        this.lastErrorLog[source] = { key: logKey, at: now, suppressed: 0 };
+        console.error(`[poller] ${source} fetch failed: ${logKey}`);
+      } else if (now - prev.at >= 60 * 60_000) {
+        const suppressed = prev.suppressed + 1;
+        this.lastErrorLog[source] = { key: logKey, at: now, suppressed: 0 };
+        console.error(
+          `[poller] ${source} fetch failed: ${logKey} (still failing; ${suppressed} suppressed)`,
+        );
+      } else {
+        prev.suppressed++;
       }
       return null;
     }

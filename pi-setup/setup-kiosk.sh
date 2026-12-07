@@ -30,12 +30,17 @@ MEM_KB="\${MEM_KB:-0}"
 if [ "\$MEM_KB" -gt 0 ] && [ "\$MEM_KB" -le 1572864 ]; then
   EXTRA_FLAGS+=(--js-flags="--max-old-space-size=128")
 fi
+# Keep Chromium's disk cache in tmpfs (RAM) to avoid SD card wear.
+CACHE_DIR="\${XDG_RUNTIME_DIR:-/tmp}/skylight-chromium-cache"
+mkdir -p "\$CACHE_DIR"
 
 exec $CHROMIUM \\
   --kiosk --ozone-platform=x11 --app=$URL \\
   --user-data-dir=\$HOME/.kiosk-profile --no-first-run --password-store=basic \\
   --noerrdialogs --disable-infobars --disable-session-crashed-bubble \\
   --check-for-update-interval=31536000 --start-fullscreen \\
+  --disable-renderer-accessibility --disable-gpu-shader-disk-cache \\
+  --disk-cache-dir="\$CACHE_DIR" \\
   --disable-extensions --disable-background-networking --disable-sync \\
   --disable-translate --disable-component-update \\
   --disable-features=Translate,BackForwardCache,MediaRouter,OptimizationHints \\

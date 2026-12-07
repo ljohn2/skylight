@@ -81,6 +81,61 @@ describe("RouteEnricher and ConfigStore persistence", () => {
     expect(persisted.routes.UAL123.data.destination).toBe("JFK");
   });
 
+  it("prunes expired RouteEnricher entries on load and flush to keep route-cache bounded", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "skylight-routes-prune-"));
+    dirs.push(dir);
+    const cachePath = join(dir, "route-cache.json");
+
+    let now = 20 * 3600_000; // 20h epoch
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    // Seed cache with one expired entry (15h old) and one fresh entry (1h old).
+    await writeFile(
+      cachePath,
+      JSON.stringify({
+        routes: {
+          OLD1: { data: { origin: "LAX", destination: "JFK" }, at: now - 15 * 3600_000 },
+          NEW1: { data: { origin: "SFO", destination: "SEA" }, at: now - 1 * 3600_000 },
+        },
+        aircraft: {
+          aaaaaa: { data: { typeName: "Boeing 737" }, at: now - 15 * 3600_000 },
+          bbbbbb: { data: { typeName: "Airbus A320" }, at: now - 1 * 3600_000 },
+        },
+      }),
+      "utf8",
+    );
+
+    const enricher = new RouteEnricher(cachePath, 12);
+    await enricher.load();
+    // Pruning on load marks the cache dirty so flush compacts the file.
+    await enricher.flush();
+    const afterLoad = JSON.parse(await readFile(cachePath, "utf8"));
+    expect(Object.keys(afterLoad.routes)).toEqual(["NEW1"]);
+    expect(Object.keys(afterLoad.aircraft)).toEqual(["bbbbbb"]);
+
+    // Advance past 12h TTL and trigger a new cache write: NEW1/bbbbbb get pruned on flush.
+    now += 12 * 3600_000;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/callsign/")) {
+          return Response.json({
+            response: { flightroute: { origin: { iata_code: "ORD" }, destination: { iata_code: "BOS" } } },
+          });
+        }
+        return Response.json({ response: { aircraft: { manufacturer: "Boeing", type: "787" } } });
+      }),
+    );
+    enricher.enrichSync("cccccc", "FRESH2", now);
+    await new Promise((r) => setTimeout(r, 20));
+    await enricher.flush();
+    enricher.stop();
+
+    const afterAdvance = JSON.parse(await readFile(cachePath, "utf8"));
+    expect(Object.keys(afterAdvance.routes)).toEqual(["FRESH2"]);
+    expect(Object.keys(afterAdvance.aircraft)).toEqual(["cccccc"]);
+  });
+
   it("serializes rapid ConfigStore patches and flushes the latest snapshot atomically", async () => {
     const dir = await mkdtemp(join(tmpdir(), "skylight-cfg-"));
     dirs.push(dir);

@@ -1,18 +1,14 @@
-<h1 align="center">Skylight</h1>
+<h1 align="center">Skylight (personal fork)</h1>
 
 <p align="center">
-  <em>Project the aircraft passing overhead onto your ceiling, in real time - an X-ray through the roof.</em>
+  <em>Project the aircraft passing overhead onto your ceiling in real time, like an X-ray through the roof.</em>
 </p>
 
-> **Fork notice:** This repository (`ljohn2/skylight`) is an independent personal fork of
-> [cpaczek/skylight](https://github.com/cpaczek/skylight) by Cameron Paczek. It is **not affiliated with,
-> endorsed by, or maintained by** the original author. The `skylightceiling.com` website, build guide,
-> and one-line `curl` installer belong to the original upstream project. Upstream's daily usage telemetry
-> has been removed from this fork.
+> This repository (`ljohn2/skylight`) is my personal fork of [cpaczek/skylight](https://github.com/cpaczek/skylight), originally created by Cameron Paczek. I am not affiliated with, endorsed by, or connected to the original author or `skylightceiling.com`. The upstream build guide and one-line `curl` installer belong to the original project. Use the `git clone` command in this README if you want this fork.
 
 <p align="center">
-  <a href="https://skylightceiling.com/build"><b>🛠️ Original author's non-technical build guide → skylightceiling.com/build</b></a>
-  <br><sub>Hardware overview and setup context from the upstream project (note: its <code>curl</code> installer pulls upstream, not this fork — use the <code>git clone</code> command below for this fork).</sub>
+  <a href="https://skylightceiling.com/build">Original author's hardware and build guide (skylightceiling.com/build)</a>
+  <br><sub>Written for the upstream project. Its <code>curl</code> installer pulls <code>cpaczek/skylight</code>, not this fork.</sub>
 </p>
 
 <p align="center">
@@ -27,144 +23,91 @@ https://github.com/user-attachments/assets/9256b0eb-cc27-4388-9a4f-0a6c05468304
 
 </p>
 
-Skylight decodes ADS-B from a cheap RTL-SDR radio and renders the planes physically
-flying over you onto a ceiling-pointed projector. A jet you'd hear overhead glides
-across your ceiling at the same moment - labeled with its airline, type, and where it's
-headed. Pure-black background so the projector's rectangle disappears and only the
-aircraft (and stars) are lit.
+Skylight decodes ADS-B radio broadcasts from an RTL-SDR dongle and draws the planes flying overhead onto a ceiling-pointed projector. When a jet passes above your house, it glides across your ceiling at the same moment with its airline, aircraft type, and destination. The background is pure black so the projector frame disappears and only the aircraft and sky objects show up.
 
-It also draws the **real sky** behind the planes - sun, moon, bright stars and
-constellations, and live **satellites including the ISS** - all at their true positions
-for your location and time. Tune everything from your phone.
+Behind the planes, Skylight renders the real sky for your location and time: the sun, moon, bright stars, constellations, naked-eye planets, and satellites including the ISS. Every setting can be adjusted from a phone on your local network.
 
-> Reference build is centered on **San Francisco International (SFO)**, but it works
-> anywhere - set your location in the control panel and import your airport's runways
-> by ICAO/IATA code (worldwide, via OurAirports) and you're flying.
+The default location is San Francisco International (SFO), but it works anywhere. Set your location in the control panel and import your local airport's runways by ICAO or IATA code via OurAirports.
 
-## Features
+## What I added and fixed in this fork
 
-- **Real-time overhead aircraft** from a local RTL-SDR (sub-second), or from a free web
-  API with zero code changes - handy for trying it with no radio.
-- **Type-aware glyphs** in a luminous, swept-wing style: widebodies tower over regional
-  jets, **helicopters spin their rotors**, turboprops and GA aircraft spin their props.
-- **Smooth motion** - interpolates the ~1 Hz fixes to 60 fps by rendering slightly in
-  the past and tweening between real positions (no teleporting).
-- **Comet trails**, altitude-graded color, and range rings + compass for orientation.
-- **The airport** (runways) drawn at its true position, so you watch departures and
-  arrivals line up with the runway.
-- **Window to elsewhere** - each routed flight shows its destination **city, local time
-  there, and miles-to-go**, plus a faint great-circle arc toward where it's headed.
-- **Live sky layer** - sun, moon (with phase), bright stars + constellation lines,
-  **naked-eye planets**, and **satellites / ISS** computed from TLEs. Scrub time
-  forward/back from your phone, or jump straight to the next ISS pass.
-- **Phone control panel** - every setting (rotation, theme, palette, filters, sky
-  toggles, …) is live-tunable over your LAN and persists across reboots.
-- **Optional sky camera** - point a PTZ camera (VISCA-over-IP + RTSP) at the sky and
-  Skylight **automatically films the planes it's projecting**: ADS-B-driven pointing
-  with latency-compensated lead prediction, a hybrid vision system that locks the plane
-  to center, and a confidence-gated zoom ladder that punches in as the lock holds.
-  Includes a **TV dashboard** (`/tv.html`) with the live feed + radar inset, and a full
-  **debug UI** (`/tracker.html`) with jog pad, target table, and a star-capture
-  calibration wizard.
-- **Vision that knows a plane from a cloud** - the camera tracker cancels the camera's
-  own motion between frames, so the static sky, clouds and rooftops subtract away and
-  whatever *moved* is left; **track-before-detect** then picks the target by how it
-  moves through the world like ADS-B predicts (clouds are world-static and lose). It
-  also **continuously self-calibrates** the mount from every locked pass, so the aim
-  re-squares itself over time.
-- **Appliance-ready** - boots straight to a full-screen kiosk on a Raspberry Pi 5
-  (dual-output: projector + TV dashboard).
+### Added features
 
-### Additional features in this fork
+- Granular text and label sizing sliders in `/control`: independent font sizes for aircraft titles, aircraft details (with a live preview in the plane detail card), the Focus theme readout, sky labels (stars, planets, and satellites), range ring labels, compass cardinals, airport codes, and the on-screen HUD.
+- Map-mode range ring distance labels (`mi` or `km`) in addition to sky-mode elevation labels, plus a line weight slider where `0` hides the ring lines.
+- Independent scaling sliders for star glyphs, planet glyphs, constellation line weight, and airport runway glyphs.
+- One-tap aggregator preset chips (`adsb.fi`, `adsb.lol`, `airplanes.live`) in the Source section of `/control` so you can switch public ADS-B feeds without retyping URL templates.
+- Direct `file://` support for `radioUrl` (such as `file:///run/dump1090-fa/aircraft.json`), letting the server read `dump1090-fa` output straight from disk instead of routing through a local HTTP server.
+- Automatic reload after builds: HTML pages are served with `Cache-Control: no-store`, open display and control pages reload when a new production bundle lands, and the Pi updater follows `main` and refreshes the kiosk.
+- No usage telemetry: upstream's daily ping to `telemetry.skylightceiling.com` has been removed completely.
 
-- **Granular text & label sizing** - independent sliders in `/control` for aircraft
-  title and detail lines (reflected live in the Plane detail preview), Focus theme
-  readout, sky labels (stars, planets, satellites), range ring labels, compass
-  cardinals, airport code labels, and the on-screen HUD.
-- **Map-mode range ring labels & line weight** - range rings show distance labels
-  (`mi`/`km`) in map mode (in addition to elevation labels in sky mode), with a
-  configurable line weight slider (`0` hides the ring lines).
-- **Sky & runway scaling** - independent sliders for star glyph size, planet glyph size,
-  constellation line weight, and airport runway glyph scale.
-- **Aggregator quick-switch chips** - one-tap preset buttons (`adsb.fi`, `adsb.lol`,
-  `airplanes.live`) under `/control` → **Source** to switch public ADS-B feeds without
-  retyping URL templates.
-- **Auto-reload on build updates** - HTML entrypoints are served with
-  `Cache-Control: no-store`, open display/control pages automatically reload when a new
-  production bundle is built, and the Pi updater follows `main` and refreshes the kiosk.
-- **24/7 reliability, hardening, & no telemetry** - atomic JSON/CSV persistence with
-  graceful shutdown flushes, WebSocket heartbeats/backpressure and reconnect backoff,
-  reconnect track retention, label alignment/collision fixes, Pi Wayfire/LXDE kiosk and
-  `rtl-sdr-blog` installer fixes, CSRF/IPv6 host-allowlist hardening, and upstream
-  usage-ping telemetry removed.
+### Fixes and Raspberry Pi improvements
+
+- Smooth radio-to-API fallback and handoffs: when local radio reception drops or fails while `SUPPLEMENT_API=1`, the server falls back to the public API instead of going dark. Cached API records are aged by elapsed time, merges compare position age (`seenPos`) instead of generic message age (`seen`), per-hex source hysteresis stops rapid radio/API ping-pong, missing callsign and type metadata backfills across sources so labels stop flickering, and an along-track guard prevents backward jumps caused by upstream aggregator latency.
+- Smoother display motion: the canvas renderer timestamps fixes by actual observation time (`now - seenPos`), drops backward along-track feed glitches, and applies velocity-feedforward smoothing from the `smoothing` slider so cross-source offsets glide out without adding lag during steady flight.
+- Lower RAM and CPU use on smaller Pis: the server builds into a single `esbuild` bundle (`server/dist/index.js`), the renderer caches static sky and backdrop layers on an offscreen canvas (rebuilding only on config changes or every 10 seconds), Chromium kiosk launches with memory-saving flags, SATCAT lookups filter down to active TLEs, idle airport CSV caches evict from memory, SFO ground polling only runs when a TV client is connected, and the Pi updater caps Node's heap and pauses Chromium during builds on 1.5 GB or smaller boards.
+- Less SD card wear and quieter logs: the route cache prunes expired entries on disk, repeated identical poller errors log once an hour (plus recovery), `dump1090-fa` uses restart backoff when no dongle is plugged in, and Chromium's kiosk cache lives in tmpfs.
+- 24/7 stability and hardening: atomic JSON and CSV writes with graceful shutdown flushes, WebSocket heartbeats and reconnect backoff, track retention across WebSocket reconnects, client config merging with defaults, label alignment and collision fixes, Pi Wayfire/LXDE kiosk and `rtl-sdr-blog` installer fixes, and CSRF plus IPv6 host-allowlist hardening.
+
+## Core Skylight features (from upstream)
+
+- Real-time overhead aircraft from a local RTL-SDR receiver (sub-second updates) or from a free public web API if you want to run without radio hardware.
+- Type-aware luminous aircraft silhouettes: widebodies are larger than regional jets, helicopters spin their rotors, and props spin on turboprops and light aircraft.
+- Smooth 60 fps motion interpolated from ~1 Hz fixes by rendering slightly behind real time and tweening between positions.
+- Comet trails, altitude-graded colors, range rings, a compass overlay, and true-position airport runways so arrivals and departures line up with the real airfield.
+- Route info on each tracked flight: destination city, local time at the destination, distance remaining, and a faint great-circle arc toward where it is headed.
+- Live sky layer showing the sun, moon with current phase, bright stars, constellation lines, naked-eye planets, and satellites including the ISS computed from TLEs. You can scrub the sky clock forward or back from your phone, or jump to the next ISS pass.
+- Phone control panel at `/control` where rotation, theme, palette, filters, and sky toggles update live over your LAN and persist across reboots.
+- Optional sky camera tracker: point a VISCA-over-IP + RTSP PTZ camera at the sky and Skylight aims it using ADS-B lead prediction, locks onto the plane with motion-compensated vision that separates moving aircraft from static clouds, steps zoom in as the lock holds, and refits its mount calibration over time. Includes a TV view (`/tv.html`) and a tracker debug UI (`/tracker.html`) with a jog pad, target table, and star-capture calibration wizard.
+- Boots straight into a full-screen kiosk on a Raspberry Pi (supporting dual output for a ceiling projector and a TV dashboard).
 
 ## Hardware
 
 | Part | Suggested | Notes |
 |---|---|---|
-| Receiver | **Nooelec RTL-SDR v5 bundle** (NESDR SMArt v5) | Tested with Skylight; comes with a magnetic antenna base and three antenna rods. Any RTL2832U stick works (the installer builds the rtl-sdr-blog driver, which covers the RTL-SDR Blog V3, V4 and the new **V4L**, FlightAware Pro Stick, generics). The small included antenna is plenty - planes are nearly overhead. The **V4** this build used is end-of-life. |
-| Compute | **Raspberry Pi 5 (8 GB)** | Decode + render. Active cooling for 24/7. See [minimum specs](#minimum-specs) for lighter setups. |
-| Projector | A 1080p projector pointed up | Laser (e.g. Optoma GT2100HDR) gives the deepest blacks, but it's overkill - see the budget tip below. |
-| Display link | micro-HDMI → HDMI | The Pi 5 uses **micro**-HDMI (not mini). |
-| Mount | Rotating 1/4-20 stand, pointed up | Lower the stand for a bigger image; tape **+ a safety tether**. |
-| Sky camera *(optional)* | Any **VISCA-over-IP PTZ** with RTSP (e.g. a 4K NDI conference PTZ) | For the auto-filming tracker. **Clamp the base rigidly** - fast slews will walk an unclamped mount and ruin the aim calibration. |
+| Receiver | Nooelec RTL-SDR v5 bundle (NESDR SMArt v5) | Tested with Skylight; includes a magnetic antenna base and three rods. Any RTL2832U stick works (the installer builds the `rtl-sdr-blog` driver, covering RTL-SDR Blog V3, V4, V4L, FlightAware Pro Stick, and generics). The small included antenna is enough since planes are nearly overhead. The older V4 stick is end-of-life. |
+| Compute | Raspberry Pi 5 (8 GB) | Decode and render. Use active cooling for 24/7 operation. See [minimum specs](#minimum-specs) for lighter setups. |
+| Projector | A 1080p projector pointed up | A laser unit (such as the Optoma GT2100HDR) gives the deepest blacks, though a budget LED projector works well in a dark room. |
+| Display link | micro-HDMI to HDMI | The Pi 5 uses micro-HDMI (not mini-HDMI). |
+| Mount | Rotating 1/4-20 stand, pointed up | Lower the stand for a bigger image; tape it down and add a safety tether. |
+| Sky camera *(optional)* | Any VISCA-over-IP PTZ with RTSP (such as a 4K NDI conference PTZ) | Only for the auto-filming tracker. Clamp the base rigidly because fast slews will walk an unclamped mount and throw off aim calibration. |
 
-> **💡 Budget tip - you don't need an expensive projector.** The pricey laser short-throw
-> is only worth it if you want the image visible in a **lit** room. If you're happy viewing
-> it in a **dim/dark** room (the intended vibe), a cheap **native-1080p LED** projector like
-> the **[Yaber Buffalo Pro U9](https://www.projectorcentral.com/Yaber-Pro_U9.htm) (~$150)**
-> works great:
-> - **No short-throw needed** - from the floor under an ~8 ft ceiling, even a 1.35:1 throw
->   gives a ~5.5 ft image.
-> - **Low brightness is fine** (even better) - the content is sparse-on-black, so 200–400
->   lumens in a dark room actually looks *deeper*.
-> - Just verify it's **native 1920×1080** (not "1080p supported"), has a **quiet fan**, and
->   an **HDMI input that shows on power-on**.
+> Budget tip: you do not need an expensive projector. A pricey short-throw laser projector only pays off if you want the image visible in a lit room. In a dim or dark room, an inexpensive native-1080p LED projector like the [Yaber Buffalo Pro U9](https://www.projectorcentral.com/Yaber-Pro_U9.htm) (~$150) works well:
+> - From the floor under an ~8 ft ceiling, even a 1.35:1 throw gives a ~5.5 ft image, so short-throw is optional.
+> - Low brightness (200 to 400 lumens) looks deeper in a dark room because the screen is mostly black.
+> - Check that it is native 1920x1080 (not "1080p supported"), has a quiet fan, and switches straight to HDMI on power-on.
 
 <p align="center">
   <img src="docs/setup.jpg" alt="The build: short-throw projector pointing up at the ceiling, RTL-SDR dipole antenna on the cabinet" width="320">
-  <br><em>The build - short-throw projector pointing up, RTL-SDR dipole on the cabinet.</em>
+  <br><em>Short-throw projector pointed at the ceiling with the RTL-SDR dipole on the cabinet.</em>
 </p>
 
-You don't need any of this to try it - see Quick start.
+You do not need any of this hardware to try Skylight; see Quick start below.
 
 ### Minimum specs
 
-There are two workloads, and they have very different requirements:
+The two workloads have very different hardware demands:
 
-- **Display + decode (the core ceiling piece).** This is light. The server is a small
-  Node process; the rendering is a 2D canvas. A **Pi 4 (2 GB)** runs it comfortably, and a
-  **Pi 3B / Pi Zero 2 W** will work for the display if you keep the canvas modest - cap
-  `maxFps` (e.g. 30), trim `trailSeconds`, and lean on `DATA_SOURCE=api` so the Pi isn't
-  also running `dump1090`. 1 GB is workable but tight; 2 GB+ is the comfortable floor.
-- **The optional sky-camera tracker (vision).** This is the heavy part and is what the
-  **Pi 5 (8 GB)** recommendation is for - real-time RTSP decode plus 10 Hz vision and a
-  15 Hz control loop. Don't expect the vision tracker to keep up on a Pi 4 or smaller.
+- Display and ADS-B decode (the ceiling projector): light. The server is a small Node process and the display is a 2D canvas. A Pi 4 (2 GB) runs it comfortably. A Pi 3B or Pi Zero 2 W can run the display if you cap `maxFps` (for example 30), trim `trailSeconds`, and use `DATA_SOURCE=api` so the board does not also run `dump1090`. 1 GB of RAM is workable but tight; 2 GB or more is comfortable.
+- Optional sky-camera tracker (vision): heavy, and the reason for the Pi 5 (8 GB) recommendation. Real-time RTSP decode, 10 Hz vision, and a 15 Hz control loop are too much for a Pi 4 or smaller.
 
-Rule of thumb: **Pi Zero 2 W / 3B** = display only, **Pi 4** = display + local radio,
-**Pi 5** = everything including the camera tracker.
+As a rough guide: Pi Zero 2 W or 3B for display only, Pi 4 for display plus local radio, and Pi 5 for everything including the camera tracker.
 
 ## Quick start (local, no radio)
 
-Runs entirely on your computer against a free public ADS-B API.
+Runs on your computer against a free public ADS-B API.
 
 ```bash
 pnpm install
 DATA_SOURCE=api pnpm dev
 ```
 
-- **Display:** http://localhost:5173/
-- **Control panel:** http://localhost:5173/control.html (or from your phone: `http://<your-ip>:5173/control.html`)
-- **Camera tracker debug UI:** http://localhost:5173/tracker.html - runs against a
-  built-in **camera simulator**, so the whole pointing pipeline (target selection,
-  prediction, zoom, calibration) works with zero hardware.
-- **TV dashboard:** http://localhost:5173/tv.html
+- Display: http://localhost:5173/
+- Control panel: http://localhost:5173/control.html (or from your phone at `http://<your-ip>:5173/control.html`)
+- Camera tracker debug UI: http://localhost:5173/tracker.html (includes a built-in camera simulator so target selection, prediction, zoom, and calibration work with no camera hardware)
+- TV dashboard: http://localhost:5173/tv.html
 
-**Then set your location** from the control panel's **Location** section - search a
-city/airport, tap **Current** to use the browser's location, or type `lat,lon`
-directly. The default is SFO, so until you change it you'll see San Francisco traffic
-(or nothing, if your radius is small). Your airport's runways can be drawn too:
-type its ICAO/IATA code into **Location → Runways** and they're imported automatically.
+Next, set your location in the Location section of the control panel by searching a city or airport, tapping Current to use your browser's location, or typing `lat,lon` directly. Because the default is SFO, you will see San Francisco traffic (or an empty sky if your radius is small) until you change it. To draw your local runways, enter the airport's ICAO or IATA code in the Runways field under Location.
 
 ### With a radio (locally)
 
@@ -176,20 +119,15 @@ DATA_SOURCE=radio pnpm dev
 
 ## Raspberry Pi appliance
 
-Full walkthrough in [`pi-setup/README.md`](pi-setup/README.md) (and the original upstream
-hardware guide at [skylightceiling.com/build](https://skylightceiling.com/build)): flash
-the SD card (or use a kit's pre-loaded one), then in the Pi's Terminal run the command
-below. It clones this fork, installs the driver + decoder (when a radio is plugged in),
-the app, the service and the boot-to-kiosk display, names the Pi `skylight`, and reboots:
+Full setup notes are in [`pi-setup/README.md`](pi-setup/README.md), and the original upstream hardware guide is at [skylightceiling.com/build](https://skylightceiling.com/build). Flash the SD card (or use a pre-loaded one), open a terminal on the Pi, and run the command below. It clones this fork, installs the RTL-SDR driver and `dump1090-fa` when a radio is plugged in, builds the app, sets up the systemd service and boot-to-kiosk display, renames the Pi to `skylight`, and reboots:
 
 ```bash
 git clone https://github.com/ljohn2/skylight.git ~/skylight && cd ~/skylight && ./pi-setup/install-on-pi.sh && ./pi-setup/setup-kiosk.sh && sudo reboot
 ```
 
-> **Note:** Do not use `curl -sL skylightceiling.com/install | bash` if you want this fork —
-> that script is hosted by the original author and installs upstream `cpaczek/skylight`.
+> Do not use `curl -sL skylightceiling.com/install | bash` if you want this fork. That script is hosted by the original author and installs upstream `cpaczek/skylight`.
 
-Once it's running, push updates from your dev machine with:
+Once it is running, you can push updates from your dev machine with:
 
 ```bash
 PI_HOST=skylight.local ./scripts/deploy-to-pi.sh
@@ -197,18 +135,14 @@ PI_HOST=skylight.local ./scripts/deploy-to-pi.sh
 
 ## Docker (server-driven projector)
 
-If you'd rather drive a projector from a server (no Pi, no cabling to the projector),
-run the server + display in a container:
+If you want to drive a projector from a home server instead of a Pi, run the server and display in Docker:
 
 ```bash
 docker compose up -d --build
-# display:  http://<host>:3000/      ·  phone panel: http://<host>:3000/control
+# display:  http://<host>:3000/  |  phone panel: http://<host>:3000/control
 ```
 
-Out of the box it uses the free **adsb.fi** API, so it runs with **no radio**.
-To use your own ADS-B receiver, set `DATA_SOURCE=radio` and point `AIRCRAFT_JSON_URL`
-at an existing dump1090 / readsb / PiAware feed on your network (or just change the URL
-live from the control panel's **Source** section):
+By default it pulls from the free `adsb.fi` API with no radio hardware. To use your own ADS-B receiver, set `DATA_SOURCE=radio` and point `AIRCRAFT_JSON_URL` at an existing `dump1090`, `readsb`, or PiAware feed on your network (or change the URL live in the Source section of `/control`):
 
 ```yaml
 # compose.yaml
@@ -217,143 +151,85 @@ environment:
   AIRCRAFT_JSON_URL: http://192.168.1.50:8080/data/aircraft.json
 ```
 
-Config and the route/TLE caches persist in the `skylight-data` volume. The image is the
-**server + display only** - the optional sky-camera tracker (which wants direct camera +
-GPU access) is not containerized. If you reach the server over a custom hostname or a
-tunnel rather than a LAN IP / `*.local`, add it to `ALLOWED_HOSTS` (see below).
+Config and route/TLE caches persist in the `skylight-data` volume. The container includes the server and display only; the optional sky-camera tracker needs direct camera and GPU access and is not containerized. If you access the server through a custom hostname or tunnel rather than a LAN IP or `*.local`, add that host to `ALLOWED_HOSTS` (see below).
 
-> **Reaching a decoder in another container:** the fetch happens **from inside the
-> Skylight container**, so `localhost` won't work and a sibling container's name only
-> resolves if both containers share a Docker network. Either use the decoder host's
-> LAN IP (e.g. `http://192.168.1.50:8080/data/aircraft.json`), or attach Skylight to
-> the decoder's network (see the commented `networks:` block in `compose.yaml`).
-> The status line in `/control` shows *why* a fetch fails (DNS, refused, timeout).
+> Reaching a decoder in another container: Skylight fetches `aircraft.json` from inside its own container, so `localhost` will not work and a sibling container name only resolves when both containers share a Docker network. Use the decoder host's LAN IP (such as `http://192.168.1.50:8080/data/aircraft.json`) or attach Skylight to the decoder's network (see the commented `networks:` block in `compose.yaml`). The status line in `/control` reports why a fetch failed (DNS, refused, or timeout).
 
 ## Troubleshooting
 
-**No planes, using the public API.** The view is centered on SFO until you set your
-location - open `/control` and use the **Location** section (search, **Current**, or
-`lat,lon`). Then check the status line at the top of `/control`: it shows the live
-source, count, and the exact failure reason if polling is failing. If you're far from
-an airport, also widen the **Radius** slider.
+No planes when using the public API: the map starts centered on SFO. Open `/control`, set your location (search, Current, or `lat,lon`), and widen the Radius slider if you are far from an airport. Check the status line at the top of `/control` for the active source, aircraft count, and any polling error.
 
-**`source fetch failed: …` in the status line.** The reason in parentheses tells you
-what's wrong, measured *from the server*:
-- `DNS lookup failed (host)` - the server can't resolve that hostname. In Docker this
-  usually means the decoder container isn't on the same Docker network (see the Docker
-  section above).
-- `connection refused` / `host unreachable` / `timeout` - the host resolved but nothing
-  answered on that port; check the URL's port and that the decoder's web server is up
-  (`curl http://<host>:8080/data/aircraft.json` from the machine running Skylight).
-- `HTTP 429` - the public API is rate-limiting; Skylight now backs off automatically
-  and recovers on its own. Planes hold position on screen through brief outages.
-- `HTTP 403` / `HTTP 401` on the *api* source - the aggregator has stopped serving the
-  public (this is what airplanes.live did). Pick another one: **API URL** in
-  `/control` → Source, values in [Aggregators](#aggregators).
+`source fetch failed: ...` in the status line: the reason in parentheses is measured from the server.
+- `DNS lookup failed (host)`: the server cannot resolve that hostname. In Docker this usually means the decoder container is not on the same Docker network.
+- `connection refused`, `host unreachable`, or `timeout`: the host resolved, but nothing answered on that port. Check the port and verify the feed from the Skylight machine with `curl http://<host>:8080/data/aircraft.json`.
+- `HTTP 429`: the public API is rate-limiting requests. Skylight backs off automatically, recovers on its own, and holds planes in place through brief gaps.
+- `HTTP 403` or `HTTP 401` on the `api` source: that aggregator stopped serving unauthenticated public traffic (which `airplanes.live` did). Pick another aggregator under Source in `/control`; see [Aggregators](#aggregators).
 
-**Aircraft are counted in `/control` but none are drawn.** They are being heard without
-a position. Check the feed: `curl -s <radio url> | grep -c '"lat"'`. If that prints `0`
-while the list has aircraft in it, the decoder was started with the wrong receiver
-location - dump1090 discards every position more than 300 NM from its `--lat`/`--lon`.
-Older versions of `pi-setup/install-on-pi.sh` set that to SFO unless told otherwise;
-pull and re-run the installer to clear it (changing the location in `/control` moves
-the display, not the decoder). If positions are present, check the **Location** and
-**Radius** in `/control` instead.
+Aircraft are counted in `/control`, but none appear on screen: the radio hears them without positions. Check `curl -s <radio url> | grep -c '"lat"'`. If it prints `0` while aircraft are listed, `dump1090` was probably started with the wrong `--lat`/`--lon` (it discards positions more than 300 NM from its configured coordinates). Older versions of `pi-setup/install-on-pi.sh` defaulted to SFO unless told otherwise; pull and re-run the installer to clear it (changing your location in `/control` only moves the display, while `dump1090` keeps its own startup flags). If positions are present, check your Location and Radius settings in `/control`.
 
-**Pointing at an existing dump1090 / readsb / PiAware feed.** Set the **Radio URL** in
-`/control` → Source to your feed's `aircraft.json` (dump1090-fa serves it at
-`http://<host>:8080/data/aircraft.json`) and switch the source to *radio*. No rebuild
-needed - it applies on the next poll.
+Pointing at an existing `dump1090`, `readsb`, or PiAware feed: set Radio URL in the Source section of `/control` to your feed's `aircraft.json` (for example `http://<host>:8080/data/aircraft.json`, or `file:///run/dump1090-fa/aircraft.json` on the same Pi) and switch the source to `radio`. It applies on the next poll with no rebuild.
 
-**Installer fails with `Unsupported architecture: armhf`.** You're on 32-bit
-Raspberry Pi OS; Node.js no longer ships 32-bit ARM builds. Re-flash with
-**Raspberry Pi OS (64-bit)** - every supported Pi (3/4/5, Zero 2 W) can run it.
+Installer fails with `Unsupported architecture: armhf`: you are running 32-bit Raspberry Pi OS, and Node.js no longer publishes 32-bit ARM builds. Re-flash with 64-bit Raspberry Pi OS; every supported Pi (3, 4, 5, and Zero 2 W) runs 64-bit.
 
-**Runways for my airport.** `/control` → Location → **Runways**: enter the ICAO or
-IATA code (e.g. `EGLL`, `EDDF`, `SNA`). Geometry comes from the public-domain
-OurAirports dataset; very small airfields sometimes lack surveyed runway endpoints,
-in which case you'll get a clear error.
+Runways for your airport: open Location in `/control`, find Runways, and enter the ICAO or IATA code (for example `EGLL`, `EDDF`, or `SNA`). Runway geometry comes from the public-domain OurAirports dataset; very small airfields sometimes lack surveyed runway endpoints and return an error.
 
-**Clock on the TV dashboard is wrong.** It shows the Pi's system time - fix the
-timezone with `sudo timedatectl set-timezone <Region/City>`.
+Clock on the TV dashboard is wrong: it uses the Pi's system clock. Set your timezone with `sudo timedatectl set-timezone <Region/City>`.
 
 ## Configuration
 
-`Config` ([`shared/src/config.ts`](shared/src/config.ts)) is the single source of truth,
-persisted to `server/data/config.json` and live-editable from the control panel. Key
-fields:
+`Config` ([`shared/src/config.ts`](shared/src/config.ts)) is the single source of truth, saved to `server/data/config.json` and editable live in `/control`. Main fields:
 
-| | |
+| Field | Purpose |
 |---|---|
-| `centerLat` / `centerLon` | **Your location** - where you're looking up. Editable from the panel's **Location** section (type a city, airport code, or `lat,lon`). |
-| `locationName` | Display name for the current location, shown in the control panel. |
-| `locationProfiles` | Saved places (favorite airports). Switch between them from the panel's **Location** section - tap **Save current** to store the active spot, then a chip to jump back to it. |
-| `radiusMiles` | How far out to show (default 3 - "what you could realistically see"). |
-| `radioUrl` / `apiUrl` | Where aircraft come from - your decoder's `aircraft.json`, and the aggregator used by the `api` source. Both live-editable from the panel's **Source** section (see [Aggregators](#aggregators)). |
-| `rotationDeg` / `mirrorX` | Calibration for the looking-up flip (tune against a real pass). |
-| `theme` | `ambient` · `telemetry` · `focus`. |
-| `aircraftLabelTitlePx` / `aircraftLabelSubPx` / `focusTextSizePx` | Independent font sizes (px) for aircraft label titles, aircraft detail lines, and the Focus theme bottom-left readout. |
+| `centerLat` / `centerLon` | Your location (where you are looking up). Editable from Location in `/control` by city, airport code, or `lat,lon`. |
+| `locationName` | Display name for the active location in the control panel. |
+| `locationProfiles` | Saved places (favorite airports). Tap Save current under Location to store the active spot, then tap a chip to switch back. |
+| `radiusMiles` | How far out to draw traffic (default 3 miles, roughly what you can see overhead). |
+| `radioUrl` / `apiUrl` | Your local decoder's `aircraft.json` (HTTP or `file://`) and the public aggregator URL. Both are editable live under Source in `/control` (see [Aggregators](#aggregators)). |
+| `rotationDeg` / `mirrorX` | Calibration for the ceiling mirror flip (tune against a real passing plane). |
+| `theme` | `ambient`, `telemetry`, or `focus`. |
+| `aircraftLabelTitlePx` / `aircraftLabelSubPx` / `focusTextSizePx` | Independent font sizes (px) for aircraft titles, detail lines, and the Focus theme bottom-left readout. |
 | `skyLabelSizePx` / `rangeRingLabelSizePx` / `compassLabelSizePx` / `airportLabelSizePx` / `hudTextSizePx` | Independent font sizes (px) for sky labels, range ring labels, compass cardinals, airport code labels, and the on-screen HUD. |
-| `rangeRingLineWidth` / `runwaySizeScale` / `starSizeScale` / `planetSizeScale` / `constellationLineWidth` | Line weights (px) for range rings and constellation asterisms, plus glyph size multipliers for runways, stars, and planets. |
-| `showStars` / `showSun` / `showMoon` / `showSatellites` / `showPlanets` | Sky layer toggles. Planets (Venus, Jupiter, Mars, Saturn, Mercury) are drawn at their true positions, sized by brightness and labelled - so the display stays alive even with no traffic. |
-| `skyTimeOffsetMin` | Scrub the sky clock for testing (0 = live). |
-| `showDestArc` / `showRouteDetail` | "Window to elsewhere". |
-| `tracker.*` | The whole camera subsystem - driver (`sim`/`visca`), camera IP, mount calibration, target selection criteria, prediction/pursuit tuning, zoom + vision behavior. All live-tunable from the tracker debug UI. |
+| `rangeRingLineWidth` / `runwaySizeScale` / `starSizeScale` / `planetSizeScale` / `constellationLineWidth` | Line weights (px) for range rings and constellations, plus size multipliers for runways, stars, and planets. |
+| `showStars` / `showSun` / `showMoon` / `showSatellites` / `showPlanets` | Sky layer toggles. Venus, Jupiter, Mars, Saturn, and Mercury are drawn at their true positions, sized by brightness and labeled so the display stays active even when the sky has no planes. |
+| `skyTimeOffsetMin` | Scrub the sky clock for testing (`0` is live). |
+| `showDestArc` / `showRouteDetail` | Destination great-circle arc and destination city, local time, and miles-to-go. |
+| `tracker.*` | Camera subsystem settings: driver (`sim` or `visca`), camera IP, mount calibration, target selection, prediction and pursuit tuning, zoom, and vision behavior. All live-tunable in `/tracker.html`. |
 
-**Using it somewhere other than SFO:** set your location from the control panel's
-**Location** section (or edit `centerLat`/`centerLon`). Stars, sun, moon, and satellites
-are computed for your coordinates automatically. The runway overlay is still SFO-specific
-geometry - turn off **Airport runways** if you've moved, or replace it in
-[`web/src/display/airports.ts`](web/src/display/airports.ts) with your local airport
-(coordinates from [OurAirports](https://ourairports.com/data/)).
+When you change your location in `/control`, stars, sun, moon, and satellites recalculate automatically for your new coordinates. To swap the runway overlay to your nearest airport, enter its ICAO or IATA code in the Runways field under Location (or turn Airport runways off if you do not want one drawn).
 
-> Location search uses the free [Nominatim](https://nominatim.openstreetmap.org/)
-> (OpenStreetMap) service. Set `GEOCODE_USER_AGENT` to identify your deployment if you
-> use it heavily.
+> Location search uses OpenStreetMap's free [Nominatim](https://nominatim.openstreetmap.org/) service. Set `GEOCODE_USER_AGENT` to identify your instance if you query it heavily.
 
 ### Aggregators
 
-The `api` source needs a public ADS-B aggregator. They all speak the same readsb JSON,
-so switching is one tap via the preset chips (or by editing **API URL**) in `/control` →
-Source - and it applies on the next poll, no rebuild. `{lat}`, `{lon}` and `{r}` (radius
-in nautical miles) are filled from your current location and range.
+The `api` source (and `SUPPLEMENT_API=1`) uses a public ADS-B aggregator. They all return readsb-compatible JSON, so switching takes one tap on the preset chips (or editing API URL) under Source in `/control` and applies on the next poll. `{lat}`, `{lon}`, and `{r}` (radius in nautical miles) are filled from your location and range.
 
 | Provider | URL | Notes |
 |---|---|---|
-| [adsb.fi](https://adsb.fi/) | `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}` | **Default.** Free, no key, for personal non-commercial use. Allows 1 request/second. |
-| [adsb.lol](https://adsb.lol/) | `https://api.adsb.lol/v2/point/{lat}/{lon}/{r}` | Free, no key (one is planned, earned by feeding). Its rate limit moves with load and was too tight for a live display when tested in October 2026 - expect `429` pauses. |
-| [airplanes.live](https://airplanes.live/) | `https://api.airplanes.live/v2/point/{lat}/{lon}/{r}` | Feeders only since August 2026 - returns `403` to everyone else. |
+| [adsb.fi](https://adsb.fi/) | `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}` | Default. Free, no key, personal non-commercial use. Allows 1 request/second. |
+| [adsb.lol](https://adsb.lol/) | `https://api.adsb.lol/v2/point/{lat}/{lon}/{r}` | Free, no key (a feeder-earned key is planned). Rate limits tighten under load and caused `429` pauses when tested in October 2026. |
+| [airplanes.live](https://airplanes.live/) | `https://api.airplanes.live/v2/point/{lat}/{lon}/{r}` | Feeders only since August 2026; returns `403` to everyone else. |
 
-These are volunteer-run, so Skylight keeps the poll rate polite: the aggregator is asked
-at most once every 2 seconds however fast the radio is polled, and a `429` backs it off
-for 15 seconds. Feeding a receiver back to whichever one you use is the nice thing to
-do - it's also how you keep access if they move to keyed APIs.
+These networks are volunteer-run, so Skylight polls politely: the aggregator is queried at most once every 2 seconds regardless of the radio poll rate, and a `429` backs off for 15 seconds. Feeding your own receiver back to whichever network you use helps support them and keeps access open if they move to keyed APIs.
 
 ### Server environment
 
 | Env | Default | Meaning |
 |---|---|---|
-| `DATA_SOURCE` | `radio` | `radio` (dump1090) or `api` (aggregator, no hardware) |
-| `AIRCRAFT_JSON_URL` | `http://localhost:8080/data/aircraft.json` | dump1090 feed |
-| `API_URL` | `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}` | Aggregator for the `api` source. First-run default only - the control panel's **API URL** wins once set. See [Aggregators](#aggregators). |
-| `SUPPLEMENT_API` | `1` | When on radio, merge the API too (keeps landing aircraft alive) |
-| `PORT` / `HOST` | `3000` / `0.0.0.0` | HTTP + WebSocket |
-| `ALLOWED_HOSTS` | *(empty)* | Extra Host/Origin allowlist entries, comma-separated. Wildcards: `*.example.com`. Loopback, RFC1918 LAN, IPv6 ULA / link-local, and `*.local` are allowed by default. |
-| `ALLOW_PRIVATE_LAN` | `1` | Set `0` to lock the server to loopback + mDNS only (no LAN phone control) |
-| `GEOCODE_USER_AGENT` | *(skylight default)* | User-Agent sent to Nominatim for location search |
+| `DATA_SOURCE` | `radio` | `radio` (`dump1090`) or `api` (aggregator, no radio hardware). |
+| `AIRCRAFT_JSON_URL` | `http://localhost:8080/data/aircraft.json` | Local `dump1090` feed (supports HTTP or local `file://*.json`). |
+| `API_URL` | `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}` | Aggregator for the `api` source and supplement. First-run default only; API URL in `/control` takes precedence once saved. |
+| `SUPPLEMENT_API` | `1` | When on radio, merge the public API too (keeps low or fading aircraft alive and falls back cleanly if radio drops). |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | HTTP and WebSocket bind address. |
+| `ALLOWED_HOSTS` | *(empty)* | Extra Host/Origin allowlist entries, comma-separated. Supports wildcards like `*.example.com`. Loopback, RFC1918 LAN, IPv6 ULA/link-local, and `*.local` are allowed by default. |
+| `ALLOW_PRIVATE_LAN` | `1` | Set to `0` to restrict the server to loopback and mDNS only (disables LAN phone control). |
+| `GEOCODE_USER_AGENT` | *(skylight default)* | User-Agent sent to Nominatim for location search. |
 
 ### Exposing Skylight on a custom hostname
 
-Skylight binds `0.0.0.0` so the phone control panel works on your home Wi-Fi.
-To stop browsers on other origins from talking to the server (e.g. a tab on
-`evil.com` opening a WebSocket to your Pi over DNS rebinding), every request
-is rejected unless its `Host` header (and a WebSocket's `Origin` header)
-matches the allowlist.
+Skylight binds to `0.0.0.0` so the phone control panel works over your home Wi-Fi. To block other websites from talking to your Pi via DNS rebinding, every HTTP request must pass a `Host` header check (and every WebSocket must pass an `Origin` check) against the allowlist.
 
-The defaults cover the documented topology - `localhost`, `127.0.0.1`,
-`[::1]`, `*.local`, and private LAN ranges (`10/8`, `192.168/16`,
-`172.16/12`, IPv6 ULA + link-local). If you publish Skylight on a public
-hostname or a tunnel, add it:
+The defaults cover `localhost`, `127.0.0.1`, `[::1]`, `*.local`, and private LAN ranges (`10/8`, `192.168/16`, `172.16/12`, IPv6 ULA, and link-local). If you expose Skylight on a custom domain or tunnel, add it with `ALLOWED_HOSTS`:
 
 ```bash
 ALLOWED_HOSTS=skylight.mydomain.com,*.trycloudflare.com pnpm dev
@@ -362,7 +238,7 @@ ALLOWED_HOSTS=skylight.mydomain.com,*.trycloudflare.com pnpm dev
 ## Architecture
 
 ```
-RTL-SDR ──USB──> dump1090-fa ──> aircraft.json (:8080)
+RTL-SDR ──USB──> dump1090-fa ──> aircraft.json (file:// or :8080)
                                       │ poll ~1 Hz  (+ API supplement)
                                       ▼
                          server/  (Node · Express · ws)  :3000
@@ -383,81 +259,46 @@ RTL-SDR ──USB──> dump1090-fa ──> aircraft.json (:8080)
                                                                     • TV dashboard + debug UI
 ```
 
-- **`shared/`** - TypeScript types, config schema, and pure geo/projection/pointing math
-  (ECEF az/el, mount model + calibration solver, alpha-beta trackers, FOV/zoom).
-- **`server/`** - polls the radio (primary) and API (supplement), enriches aircraft,
-  proxies TLEs, persists config, and pushes everything over a WebSocket.
-- **`web/`** - Vite + React, four pages: the **display** (`<canvas>` renderer + celestial
-  engine), the mobile **control panel**, the **TV dashboard**, and the **tracker debug UI**.
-- **`tracker/`** - the camera brain. Runs against a **simulator** with zero hardware;
-  replays recorded sessions deterministically for debugging.
-  - **Pointing:** picks a target, and leads each axis by its own command latency (pan
-    ~0.6 s, tilt ~0.4 s) on top of fix age + decode latency. Near-zenith passes park on
-    the exit azimuth and let the plane fly through; passes crossing the pan dead zone
-    pre-position on the far side.
-  - **Velocity pursuit:** a PI loop on the dead-reckoned pose, referenced to the command
-    issued one latency ago, with the dither ripple removed. The driver sigma-delta
-    dithers between the camera's discrete speed steps using a speed table that depends
-    on zoom (this firmware slows every step as it zooms in). Absolute moves are only
-    used for acquisition, the zenith park and dead-zone wraps.
-  - **Zoom ladder:** starts wide and steps tighter only while the vision lock holds,
-    capped by the ADS-B framing and by a gear-aware floor (at tele the pan axis has only
-    ~1.5 / 3 / 7°/s gears, so fast pan holds the view wider).
-  - **Vision correction:** motion-compensated frame differencing + a world-frame track
-    table; the locked track's offset from the ADS-B prediction is glided onto the aim
-    as a bias correction.
-  - **Auto-calibration:** steady locked frames become mount-model samples; the model is
-    refit between passes and applied only when it clearly beats the current one.
-  - **Horizon:** a per-azimuth clear-sky horizon (`tracker.limits.horizon`) gates both
-    target selection and aiming.
-  - **Pass archive:** every tracked pass is recorded (clip + telemetry), summarised and
-    uploaded - see [`docs/pass-archive.md`](docs/pass-archive.md).
-  - `tracker/scripts/` holds the bench tools (speed-vs-zoom surface, FOV, video
-    latency, motion smoothness, calibration analysis); each says when to run it.
+- `shared/`: TypeScript types, config schema, and pure geo, projection, and pointing math (ECEF az/el, mount model and calibration solver, alpha-beta trackers, FOV/zoom).
+- `server/`: polls the radio (primary) and API (supplement), enriches aircraft, proxies TLEs, persists config, and broadcasts snapshots over WebSocket.
+- `web/`: Vite and React frontend with four pages: the display (`<canvas>` renderer and celestial engine), the mobile control panel, the TV dashboard, and the tracker debug UI.
+- `tracker/`: the optional camera controller. Runs against a built-in simulator with zero hardware and replays recorded sessions deterministically for debugging.
+  - Pointing picks a target and leads each axis by its command latency (pan ~0.6 s, tilt ~0.4 s) on top of fix age and decode latency. Near-zenith passes park on the exit azimuth and let the plane fly through; passes crossing the pan dead zone pre-position on the far side.
+  - Velocity pursuit runs a PI loop on the dead-reckoned pose referenced to the command issued one latency ago, with dither ripple removed. The driver sigma-delta dithers between the camera's discrete speed steps using a zoom-dependent speed table. Absolute moves are used only for acquisition, zenith parks, and dead-zone wraps.
+  - The zoom ladder starts wide and steps tighter only while the vision lock holds, capped by ADS-B framing and a gear-aware floor (at full tele the pan axis only has ~1.5, 3, and 7 deg/s gears, so fast pan holds wider).
+  - Vision correction uses motion-compensated frame differencing and a world-frame track table; the locked track's offset from the ADS-B prediction is glided onto the aim as a bias correction.
+  - Auto-calibration collects mount-model samples from steady locked frames, refits the model between passes, and applies it only when it beats the current fit.
+  - A per-azimuth clear-sky horizon (`tracker.limits.horizon`) restricts both target selection and aiming.
+  - Pass archive records each tracked pass (clip and telemetry), summarizes it, and uploads it; see [`docs/pass-archive.md`](docs/pass-archive.md).
+  - `tracker/scripts/` contains bench tools for speed-vs-zoom, FOV, video latency, motion smoothness, and calibration analysis.
 
-**Stack:** TypeScript · React · Vite · Express · ws · pnpm workspaces ·
-[astronomy-engine](https://github.com/cosinekitty/astronomy) ·
-[satellite.js](https://github.com/shashwatak/satellite-js).
+Stack: TypeScript, React, Vite, Express, ws, pnpm workspaces, [astronomy-engine](https://github.com/cosinekitty/astronomy), and [satellite.js](https://github.com/shashwatak/satellite-js).
 
-## Credits & data
+## Credits and data
 
-- ADS-B decode: [dump1090-fa](https://github.com/flightaware/dump1090) · RTL-SDR Blog
-  [drivers](https://github.com/rtlsdrblog/rtl-sdr-blog)
-- Routes / aircraft enrichment: [adsbdb](https://www.adsbdb.com/) ·
-  fallback feed: [adsb.fi](https://adsb.fi/) · [adsb.lol](https://adsb.lol/)
-- Satellite elements: [Celestrak](https://celestrak.org/) · airport data:
-  [OurAirports](https://ourairports.com/)
+- ADS-B decode: [dump1090-fa](https://github.com/flightaware/dump1090) and RTL-SDR Blog [drivers](https://github.com/rtlsdrblog/rtl-sdr-blog)
+- Routes and aircraft enrichment: [adsbdb](https://www.adsbdb.com/)
+- Public ADS-B fallback feeds: [adsb.fi](https://adsb.fi/) and [adsb.lol](https://adsb.lol/)
+- Satellite elements: [Celestrak](https://celestrak.org/)
+- Airport and runway data: [OurAirports](https://ourairports.com/)
 
 ## Updates
 
-A Pi installed from this fork follows the **`main`** branch and updates itself nightly
-(`skylight-update.timer`, between 04:00 and 07:00 local, fast-forward only; a failed
-build rolls back).
+A Pi installed from this fork follows `main` and updates itself nightly via `skylight-update.timer` (between 04:00 and 07:00 local time, fast-forward only, rolling back automatically if a build fails).
 
-Turn the updater off on a Pi with `sudo systemctl disable --now skylight-update.timer`
-(or install with `AUTO_UPDATE=0`). Manual update: run `./pi-setup/skylight-update.sh`
-(or pull and re-run `./pi-setup/install-on-pi.sh`).
+Turn off automatic updates on a Pi with `sudo systemctl disable --now skylight-update.timer` (or install with `AUTO_UPDATE=0`). To update manually, run `./pi-setup/skylight-update.sh` (or pull and re-run `./pi-setup/install-on-pi.sh`).
 
 ## Privacy
 
-Skylight only listens to aircraft; it never transmits on the radio. It talks to
-the internet only for the optional public ADS-B feed (which receives your configured
-location), map search, flight routes, satellite elements, and airport data. Upstream's
-daily usage ping (`telemetry.skylightceiling.com`) has been removed from this fork —
-no telemetry is sent.
+Skylight only listens for aircraft broadcasts; it never transmits. It contacts the internet only for the optional public ADS-B feed (which receives your configured location), map search, flight routes, satellite elements, and airport data. Upstream's daily usage ping (`telemetry.skylightceiling.com`) has been removed from this fork, so no usage telemetry is sent.
 
-## Support & Attribution
+## Support and attribution
 
-Skylight was originally created by Cameron Paczek at
-[cpaczek/skylight](https://github.com/cpaczek/skylight) (MIT-licensed). This fork is
-maintained independently by `ljohn2` and is **not affiliated with or endorsed by the
-original author**.
+Skylight was created by Cameron Paczek at [cpaczek/skylight](https://github.com/cpaczek/skylight) under the MIT license. This fork (`ljohn2/skylight`) is maintained independently by `ljohn2` and is not affiliated with, endorsed by, or supported by the original author.
 
-- For issues specific to this fork, use this repo's
-  [Issues tab](https://github.com/ljohn2/skylight/issues).
-- If you'd like to thank the original author of Skylight, Cameron Paczek's upstream tip
-  links are listed on [cpaczek/skylight](https://github.com/cpaczek/skylight#support).
+- Report bugs or questions for this fork on this repo's [Issues tab](https://github.com/ljohn2/skylight/issues), not on upstream.
+- If you want to thank the original creator of Skylight, Cameron Paczek's tip links are on [cpaczek/skylight](https://github.com/cpaczek/skylight#support).
 
 ## License
 
-[MIT](LICENSE) - be excellent, point it at the sky.
+[MIT](LICENSE)

@@ -1,4 +1,4 @@
-<h1 align="center">Skylight (personal fork)</h1>
+<h1 align="center">Skylight: Raspberry Pi ADS-B ceiling projector (unofficial fork)</h1>
 
 <p align="center">
   <em>Project the aircraft passing overhead onto your ceiling in real time, like an X-ray through the roof.</em>
@@ -40,6 +40,7 @@ The default location is San Francisco International (SFO), but it works anywhere
 - Direct `file://` support for `radioUrl` (such as `file:///run/dump1090-fa/aircraft.json`), letting the server read `dump1090-fa` output straight from disk instead of routing through a local HTTP server.
 - Automatic reload after builds: HTML pages are served with `Cache-Control: no-store`, open display and control pages reload when a new production bundle lands, and the Pi updater follows `main` and refreshes the kiosk.
 - No usage telemetry: upstream's daily ping to `telemetry.skylightceiling.com` has been removed completely.
+- Native Android companion app: if you prefer a phone app over the `/control` web page, see my unofficial [Skylight Android remote control app](https://github.com/ljohn2/Skylight-Ceiling-Android-App) (works with both this fork and upstream `cpaczek/skylight`).
 
 ### Fixes and Raspberry Pi improvements
 

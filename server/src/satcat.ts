@@ -5,6 +5,7 @@
 // classification and launch info rather than guessing from its name.
 
 import { readFile } from "node:fs/promises";
+import { parseCsvLine } from "./csv.js";
 import { atomicWriteFile } from "./atomic-write.js";
 
 const GROUPS: Record<string, string> = {
@@ -44,25 +45,6 @@ export interface SatCatEntry {
 function extractNoradId(line1: string): string | null {
   const m = line1.match(/^1\s+(\d+)/);
   return m ? m[1] : null;
-}
-
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQ = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQ) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; }
-        else inQ = false;
-      } else cur += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === ",") { out.push(cur); cur = ""; }
-    else cur += ch;
-  }
-  out.push(cur);
-  return out;
 }
 
 export interface SatCatOptions {

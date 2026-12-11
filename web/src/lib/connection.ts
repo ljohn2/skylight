@@ -1,6 +1,7 @@
 // Single auto-reconnecting WebSocket connection shared within a page.
 // Receives config / aircraft / status; sends config patches.
 
+import { ReconnectingSocket } from "./reconnectingSocket.js";
 import {
   DEFAULT_CONFIG,
   mergeConfig,
@@ -24,15 +25,11 @@ export interface StreamState {
 
 type Listener = (state: StreamState) => void;
 
-export class Connection {
-  private ws: WebSocket | null = null;
+export class Connection extends ReconnectingSocket<ClientMessage> {
   private listeners = new Set<Listener>();
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private buildCheckTimer: ReturnType<typeof setInterval> | null = null;
   private lastBuildCheckAt = 0;
   private buildCheckInFlight = false;
-  private backoffMs = 1500;
-  private closed = false;
   private everConnected = false;
   // Only track Vite's hashed production asset bundle so dev servers and
   // injected browser-extension scripts cannot trigger false reload loops.
@@ -52,15 +49,12 @@ export class Connection {
     sfoGround: null,
   };
 
-  constructor(private role: "display" | "control" | "tv") {}
+  constructor(private role: "display" | "control" | "tv") {
+    super();
+  }
 
-  connect(): void {
-    this.closed = false;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.open();
+  override connect(): void {
+    super.connect();
     if (!this.buildCheckTimer && this.initialScriptSrc && typeof window !== "undefined") {
       this.buildCheckTimer = setInterval(() => {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -69,71 +63,25 @@ export class Connection {
     }
   }
 
-  private url(): string {
+  protected url(): string {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     return `${proto}://${location.host}/ws`;
   }
 
-  private detachWs(): void {
-    const old = this.ws;
-    this.ws = null;
-    if (!old) return;
-    old.onopen = null;
-    old.onclose = null;
-    old.onerror = null;
-    old.onmessage = null;
-    try {
-      old.close();
-    } catch {
-      /* ignore */
+  protected onOpen(): void {
+    if (this.everConnected) {
+      void this.reloadIfBuildChanged();
     }
+    this.everConnected = true;
+    this.send({ type: "hello", role: this.role });
+    this.update({ connected: true });
   }
 
-  private open(): void {
-    this.detachWs();
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(this.url());
-    } catch {
-      this.scheduleReconnect();
-      return;
-    }
-    this.ws = ws;
-    ws.onopen = () => {
-      if (this.ws !== ws) return;
-      this.backoffMs = 1500;
-      if (this.everConnected) {
-        void this.reloadIfBuildChanged();
-      }
-      this.everConnected = true;
-      this.send({ type: "hello", role: this.role });
-      this.update({ connected: true });
-    };
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.update({ connected: false });
-      this.scheduleReconnect();
-    };
-    ws.onerror = () => {
-      if (this.ws === ws) ws.close();
-    };
-    ws.onmessage = (ev) => {
-      if (this.ws === ws) this.onMessage(ev.data as string);
-    };
+  protected onDisconnect(): void {
+    this.update({ connected: false });
   }
 
-  private scheduleReconnect(): void {
-    if (this.closed || this.reconnectTimer) return;
-    const delay = this.backoffMs;
-    this.backoffMs = Math.min(15_000, Math.round(this.backoffMs * 1.5));
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      if (!this.closed) this.open();
-    }, delay);
-  }
-
-  private onMessage(raw: string): void {
+  protected onMessage(raw: string): void {
     let msg: ServerMessage;
     try {
       const parsed: unknown = JSON.parse(raw);
@@ -155,12 +103,6 @@ export class Connection {
       case "sfoGround":
         this.update({ sfoGround: { at: msg.at, aircraft: msg.aircraft } });
         break;
-    }
-  }
-
-  send(msg: ClientMessage): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(msg));
     }
   }
 
@@ -211,16 +153,11 @@ export class Connection {
     }
   }
 
-  close(): void {
-    this.closed = true;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+  override close(): void {
+    super.close();
     if (this.buildCheckTimer) {
       clearInterval(this.buildCheckTimer);
       this.buildCheckTimer = null;
     }
-    this.detachWs();
   }
 }

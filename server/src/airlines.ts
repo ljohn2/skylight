@@ -4,6 +4,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { parseCsvLine } from "./csv.js";
 import { atomicWriteFile } from "./atomic-write.js";
 
 const URL =
@@ -35,26 +36,6 @@ async function cachedDat(dataDir: string): Promise<string> {
   } catch {
     throw new Error("airline database download failed — check the server's internet access");
   }
-}
-
-/** One CSV line -> fields, honoring quotes. Same parser style as airports.ts. */
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQ = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQ) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; }
-        else inQ = false;
-      } else cur += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === ",") { out.push(cur); cur = ""; }
-    else cur += ch;
-  }
-  out.push(cur);
-  return out;
 }
 
 let cache: Map<string, string> | null = null;

@@ -13,7 +13,6 @@ import {
   worldFromMount,
   DEFAULT_CONFIG,
   mergeLiveStab,
-  type Aircraft,
 } from "@shared/index.js";
 import { useStream } from "../lib/useStream.js";
 import { useTracker } from "../tracker/useTracker.js";
@@ -25,17 +24,8 @@ import type { StabFrameInfo } from "./liveStab/LiveStabilizer.js";
 import { SkyPolar } from "../tracker/components/SkyPolar.js";
 import { SfoGroundPanel } from "./SfoGround.js";
 
-function routeLine(ac: Aircraft | undefined): { from?: string; to?: string } {
-  if (!ac) return {};
-  return {
-    from: ac.originName ?? ac.origin,
-    to: ac.destName ?? ac.destination,
-  };
-}
-
 type NextPlaneState = NonNullable<import("@shared/index.js").TrackerState["nextPlane"]>;
 
-/** Seconds left until the next plane, ticking locally between updates. */
 /**
  * Seconds until the next plane is on screen, ticking smoothly. The tracker
  * re-estimates every second; displaying each estimate directly made the
@@ -47,7 +37,6 @@ function useCountdown(next: NextPlaneState | null | undefined, stateNow: number 
   const [, setTick] = useState(0);
   const anchor = useRef<{ hex: string; at: number } | null>(null);
   const seen = useRef<number | null>(null);
-  const offset = useRef(0);
   const active = Boolean(next && stateNow != null);
   useEffect(() => {
     if (!active) return;
@@ -62,8 +51,7 @@ function useCountdown(next: NextPlaneState | null | undefined, stateNow: number 
   if (seen.current !== stateNow || !anchor.current) {
     // A fresh estimate: map the tracker's clock onto ours.
     seen.current = stateNow;
-    offset.current = Date.now() - stateNow;
-    const at = stateNow + offset.current + next.etaSec * 1000;
+    const at = Date.now() + next.etaSec * 1000;
     const a = anchor.current;
     if (!a || a.hex !== next.hex || Math.abs(at - a.at) > 2000) anchor.current = { hex: next.hex, at };
     else a.at += (at - a.at) * 0.1;
@@ -320,7 +308,8 @@ export function Tv() {
   const showRoute = params.get("route") !== "0";
   // ?ground=0 hides the SFO surface panel.
   const showGround = params.get("ground") !== "0";
-  const { from, to } = routeLine(targetAc);
+  const from = targetAc?.originName ?? targetAc?.origin;
+  const to = targetAc?.destName ?? targetAc?.destination;
   const tracking = Boolean(target?.hex);
 
   return (

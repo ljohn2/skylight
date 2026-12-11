@@ -7,22 +7,14 @@
 // Drive it with a 9:16 viewport (1080×1920 or 720×1280) and capture the
 // window — see stream/README.md for the TikTok RTMP pusher.
 
-import { useEffect, useMemo, useState } from "react";
-import { displayRollDeg, metersToMiles, type Aircraft } from "@shared/index.js";
+import { useMemo } from "react";
+import { displayRollDeg, metersToMiles } from "@shared/index.js";
 import { useStream } from "../lib/useStream.js";
 import { useTracker } from "../tracker/useTracker.js";
 import { useLiveVideo } from "../tracker/useLiveVideo.js";
 import { useMse } from "../tv/useMse.js";
 import { useStabilize } from "../tv/useStabilize.js";
 import { SkyPolar } from "../tracker/components/SkyPolar.js";
-
-function routeLine(ac: Aircraft | undefined): { from?: string; to?: string } {
-  if (!ac) return {};
-  return {
-    from: ac.originName ?? ac.origin,
-    to: ac.destName ?? ac.destination,
-  };
-}
 
 export function Stream() {
   const { stream } = useTracker();
@@ -45,13 +37,6 @@ export function Stream() {
     [],
   );
 
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  void now; // re-render tick keeps detection age/LIVE pulse fresh
-
   const target = state?.target;
   const targetAc = useMemo(
     () => serverState.aircraft.find((a) => a.hex === target?.hex),
@@ -67,7 +52,8 @@ export function Stream() {
   }
 
   const det = state.vision.detection;
-  const { from, to } = routeLine(targetAc);
+  const from = targetAc?.originName ?? targetAc?.origin;
+  const to = targetAc?.destName ?? targetAc?.destination;
   const tracking = Boolean(target?.hex);
 
   return (

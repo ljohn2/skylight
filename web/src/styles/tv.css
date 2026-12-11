@@ -1,28 +1,7 @@
 /* TV dashboard — flight-deck noir. Full-bleed sky video, breathing reticle,
    viewfinder corner brackets, oversized glass radar, wordmark in the frame. */
 
-:root {
-  --hud: #e8f6ee;
-  --hud-dim: rgba(232, 246, 238, 0.55);
-  --lock: #ffc65c;
-  --green: #43d17c;
-  --glass: rgba(8, 11, 14, 0.88);
-  --glass-line: rgba(140, 190, 165, 0.22);
-  --display: "Michroma", "Rajdhani", sans-serif;
-  --tele: "Rajdhani", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, monospace;
-}
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  background: #000;
-  color: var(--hud);
-  font-family: var(--tele);
-  overflow: hidden;
-  cursor: none;
-}
+@import "./video-base.css";
 
 .tv { position: fixed; inset: 0; }
 
